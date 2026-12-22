@@ -1,0 +1,22 @@
+# Отдельный ТЕСТОВЫЙ сервис. Рабочую версию не заменяйте, пока не проверите эту.
+services:
+  - type: web
+    name: jarvis-voice-3
+    runtime: node
+    buildCommand: npm ci --omit=dev || true
+    startCommand: npm start
+    healthCheckPath: /health
+    disk:
+      name: jarvis-memory
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - {key: JARVIS_DATA_DIR, value: /var/data}
+      - {key: SESSION_SECRET, generateValue: true}
+      - {key: JARVIS_ACCESS_CODE, sync: false}
+      - {key: JARVIS_OWNER_BITRIX_ID, sync: false}
+      - {key: OPENAI_API_KEY, sync: false}
+      - {key: ELEVENLABS_API_KEY, sync: false}
+      - {key: ELEVENLABS_VOICE_ID, sync: false}
+      - {key: N8N_EXEC_URL, sync: false}
+      - {key: N8N_AUTH_HEADER_VALUE, sync: false}

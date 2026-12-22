@@ -1,0 +1,210 @@
+{
+  "name": "JARVIS 3.0 — Executor",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jarvis-v3-exec",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "e2fb4529-5e2b-44ea-8638-460530b44023",
+      "name": "Webhook — Secure",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "3fe43ba0-f1b2-4765-b35f-c68426c1fcef",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "B5c6rtabgsFbAh2m",
+          "name": "JARVIS — Siri Security"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// JARVIS 3.0 — исполнитель. Никакого «интеллекта»: только проверка и передача запроса в Битрикс24.\n// 1) метод должен быть в белом списке; 2) запись — только с идентификатором подтверждения; 3) одно подтверждение = одно выполнение.\nconst BITRIX_WEBHOOK = 'https://jarvis.bitrix24.ru/rest/1/qotsa9ib9xkgemba'; // ← вставьте входящий вебхук (права: user, task, crm, im, calendar)\nconst READ = [\"user.get\", \"user.current\", \"department.get\", \"tasks.task.list\", \"tasks.task.get\", \"task.commentitem.getlist\", \"sonet_group.get\", \"crm.lead.list\", \"crm.lead.get\", \"crm.deal.list\", \"crm.deal.get\", \"crm.contact.list\", \"crm.contact.get\", \"crm.company.list\", \"crm.company.get\", \"crm.status.list\", \"crm.dealcategory.list\", \"crm.dealcategory.stage.list\", \"crm.category.list\", \"crm.activity.list\", \"crm.item.list\", \"crm.item.get\", \"crm.timeline.comment.list\", \"calendar.event.get\", \"calendar.event.getbyid\", \"calendar.section.get\", \"im.recent.list\", \"im.counters.get\", \"im.dialog.messages.get\", \"crm.dealcategory.default.get\"];\nconst WRITE = [\"tasks.task.add\", \"tasks.task.update\", \"tasks.task.complete\", \"tasks.task.delete\", \"task.commentitem.add\", \"im.message.add\", \"crm.lead.add\", \"crm.lead.update\", \"crm.lead.delete\", \"crm.deal.add\", \"crm.deal.update\", \"crm.deal.delete\", \"crm.contact.add\", \"crm.contact.update\", \"crm.contact.delete\", \"crm.company.add\", \"crm.company.update\", \"crm.company.delete\", \"crm.timeline.comment.add\", \"calendar.event.add\", \"calendar.event.update\", \"calendar.event.delete\"];\nconst b = $input.first().json.body || {};\nconst method = String(b.method || '').toLowerCase();\nconst isWrite = WRITE.includes(method);\nconst reject = (error) => [{json: {ok: false, status: 400, payload: {error}}}];\nif (!READ.includes(method) && !isWrite) return reject('METHOD_NOT_ALLOWED');\nif (isWrite) {\n  const id = String(b.confirmation_id || '');\n  if (b.write !== true || !/^[0-9a-f-]{36}$/i.test(id)) return reject('WRITE_NOT_CONFIRMED');\n  const data = $getWorkflowStaticData('global');\n  data.used = data.used || {};\n  const now = Date.now();\n  for (const k of Object.keys(data.used)) if (now - data.used[k] > 86400000) delete data.used[k];\n  if (data.used[id]) return reject('DUPLICATE_CONFIRMATION');\n  data.used[id] = now;\n}\nif (BITRIX_WEBHOOK.includes('ВАШ-ПОРТАЛ')) return reject('EXECUTOR_NOT_CONFIGURED');\nreturn [{json: {ok: true, url: BITRIX_WEBHOOK.replace(/\\/+$/, '') + '/' + method + '.json', params: b.params || {}}}];"
+      },
+      "id": "2a6b3c06-2c46-45a1-a669-5e1904f96858",
+      "name": "Guard — allowlist + one-time confirmation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "b8a5963a-7182-4654-8184-7d9d08aa408a",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "753f5891-19b2-4c65-894c-ef1c6519282b",
+      "name": "Allowed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.params) }}",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "d7b22e27-6128-4ef1-96db-bf7202ce250d",
+      "name": "Bitrix24 REST",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "1f4b5781-de34-41cc-b71e-9c6e6cd0b054",
+      "name": "Reply — Bitrix result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "5a435c08-1d6f-4015-a739-ac4f3e783ad9",
+      "name": "Reply — rejected",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## JARVIS 3.0 — Executor\nИсполнитель без логики диалога. Интеллект — на сервере JARVIS.\n\nУже подставлено из Ваших воркфлоу: credential «JARVIS — Siri Security» на вебхуке и адрес Битрикс24 в узле Guard.\n\n**Осталось:** импортировать и активировать. Старые воркфлоу не меняются.",
+        "height": 300,
+        "width": 420
+      },
+      "id": "8a1464f7-f33d-484a-94e4-8560b41bba84",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -20,
+        -360
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook — Secure": {
+      "main": [
+        [
+          {
+            "node": "Guard — allowlist + one-time confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard — allowlist + one-time confirmation": {
+      "main": [
+        [
+          {
+            "node": "Allowed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Allowed?": {
+      "main": [
+        [
+          {
+            "node": "Bitrix24 REST",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply — rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bitrix24 REST": {
+      "main": [
+        [
+          {
+            "node": "Reply — Bitrix result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
+  <meta name="theme-color" content="#03070f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="JARVIS" />
+  <meta name="description" content="JARVIS — персональный голосовой помощник для CRM." />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./assets/icon-192.png" type="image/png" />
+  <link rel="apple-touch-icon" href="./assets/icon-180.png" />
+  <link rel="stylesheet" href="./style.css?v=3.1.0" />
+  <title>JARVIS — Voice Assistant</title>
+</head>
+<body>
+  <main class="app" id="app" data-state="idle">
+    <div class="bg-grid" aria-hidden="true"></div>
+    <div class="bg-glow" aria-hidden="true"></div>
+    <div class="bg-scan" aria-hidden="true"></div>
+    <i class="corner tl" aria-hidden="true"></i><i class="corner tr" aria-hidden="true"></i>
+    <i class="corner bl" aria-hidden="true"></i><i class="corner br" aria-hidden="true"></i>
+
+    <header class="hud-top">
+      <div class="brand">
+        <h1>JARVIS</h1>
+        <p>VOICE CORE <span>·</span> 3.1</p>
+      </div>
+      <div class="clock" aria-hidden="true">
+        <b id="hud-clock">--:--:--</b>
+        <p>BISHKEK <span>·</span> UTC+6</p>
+      </div>
+    </header>
+
+    <section class="experience" aria-label="Голосовое ядро JARVIS">
+      <div class="orb-composition" id="composition">
+        <canvas id="orb-canvas" width="600" height="600" aria-hidden="true"></canvas>
+        <button type="button" id="orb-control" class="orb-control" aria-label="Начать голосовой разговор" aria-describedby="gesture-help"></button>
+      </div>
+      <div class="state-copy" aria-live="polite" aria-atomic="true">
+        <div class="state-tag" aria-hidden="true"><i></i><span id="state-code">STANDBY</span><i></i></div>
+        <div class="state-title" id="state-title">Нажмите на сферу</div>
+        <div class="state-detail" id="state-detail">Чтобы начать разговор</div>
+      </div>
+    </section>
+
+    <footer class="hud-bottom">
+      <ul class="systems" aria-label="Состояние систем">
+        <li id="sys-brain"><i></i>AI</li>
+        <li id="sys-voice"><i></i>VOICE</li>
+        <li id="sys-crm"><i></i>CRM</li>
+        <li id="sys-mic"><i></i>MIC</li>
+      </ul>
+      <p id="gesture-help">Касание — перебить · Удержание — завершить</p>
+    </footer>
+    <div id="live-announcement" class="sr-only" aria-live="polite"></div>
+  </main>
+
+  <div class="access-overlay" id="access-overlay" hidden>
+    <form class="access-box" id="access-form" autocomplete="off">
+      <i class="corner tl" aria-hidden="true"></i><i class="corner tr" aria-hidden="true"></i>
+      <i class="corner bl" aria-hidden="true"></i><i class="corner br" aria-hidden="true"></i>
+      <div class="access-crest">JARVIS</div>
+      <div class="access-sub">ACCESS CONTROL</div>
+      <label for="access-code">Код доступа</label>
+      <input id="access-code" type="password" autocomplete="current-password" minlength="12" required placeholder="••••••••••••" />
+      <button type="submit">Разблокировать</button>
+      <p id="access-error" role="status"></p>
+      <small>Ключи OpenAI, ElevenLabs и Битрикс24 хранятся только на сервере.</small>
+    </form>
+  </div>
+  <script src="./app.js?v=3.1.0" defer></script>
+  <script src="./audio-core.js?v=3.1.0" defer></script>
+  <script src="./voice.js?v=3.1.0" defer></script>
+</body>
+</html>

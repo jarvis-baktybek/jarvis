@@ -1,0 +1,110 @@
+// Подменные внешние сервисы для автотестов: OpenAI (Responses + STT), ElevenLabs (TTS), Битрикс24 REST.
+// «Модель» здесь — сценарий: тест заранее задаёт, что она ответит. Это проверяет сервер, а не качество реальной модели.
+import {createServer} from 'node:http';
+import {mkdtempSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {readConfig} from '../src/config.js';
+import {createApp} from '../server.js';
+
+export async function startMock() {
+  const state = {
+    script: [], heard: [], requests: [], ttsTexts: [], ttsDelay: 0, failBitrix: null, bitrixCalls: [],
+    users: [
+      {ID: '1', NAME: 'Акина', LAST_NAME: 'Джумабаева', WORK_POSITION: 'Директор'},
+      {ID: '5', NAME: 'Людмила', LAST_NAME: 'Петрова', WORK_POSITION: 'Менеджер CRM'},
+      {ID: '7', NAME: 'Алина', LAST_NAME: 'Сыдыкова', WORK_POSITION: 'Интегратор'},
+      {ID: '8', NAME: 'Александр', LAST_NAME: 'Ким', WORK_POSITION: 'Разработчик'},
+      {ID: '9', NAME: 'Александр', LAST_NAME: 'Орлов', WORK_POSITION: 'Продажи'}
+    ],
+    tasks: [{id: '100', title: 'Настроить телефонию SIPUNI', status: '2', deadline: '2026-12-01T18:00:00+06:00', responsibleId: '7'}],
+    messages: [], nextTask: 101
+  };
+  const read = async req => { const c = []; for await (const x of req) c.push(x); return Buffer.concat(c); };
+  const server = createServer(async (req, res) => {
+    const raw = await read(req), url = req.url;
+    const send = (s, o) => { res.writeHead(s, {'Content-Type': 'application/json'}); res.end(JSON.stringify(o)); };
+    if (url === '/openai/audio/transcriptions') return send(200, {text: state.heard.shift() ?? ''});
+    if (url === '/openai/responses') {
+      const body = JSON.parse(raw); state.requests.push(body);
+      if (!body.stream) return send(200, {output: [{type: 'message', content: [{type: 'output_text', text: 'СВОДКА: ' + String(body.input).slice(0, 200)}]}]});
+      const step = state.script.shift();
+      if (step === 'http500') return send(500, {error: 'boom'});
+      const out = typeof step === 'function' ? step(body) : step || {text: 'Мне нечего сказать.'};
+      res.writeHead(200, {'Content-Type': 'text/event-stream'});
+      const ev = o => res.write(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`);
+      ev({type: 'response.created'});
+      const output = [];
+      if (out.text) {
+        for (const piece of out.text.match(/.{1,12}/gs)) { ev({type: 'response.output_text.delta', delta: piece}); if (out.slow) await new Promise(r => setTimeout(r, out.slow)); }
+        output.push({type: 'message', id: 'msg_1', content: [{type: 'output_text', text: out.text}]});
+      }
+      for (const [i, c] of (out.calls || []).entries()) {
+        const item = {type: 'function_call', id: 'fc_' + i, call_id: 'call_' + Math.random().toString(36).slice(2), name: c.name, arguments: JSON.stringify(c.args || {})};
+        ev({type: 'response.output_item.done', item}); output.push(item);
+      }
+      ev({type: 'response.completed', response: {output}});
+      return res.end();
+    }
+    if (url.startsWith('/eleven/v1/text-to-speech/')) {
+      state.ttsTexts.push(JSON.parse(raw).text);
+      res.writeHead(200, {'Content-Type': 'audio/pcm'});
+      for (let i = 0; i < 4; i++) { if (state.ttsDelay) await new Promise(r => setTimeout(r, state.ttsDelay)); if (res.destroyed) return; res.write(Buffer.alloc(4801, i + 1)); }
+      return res.end();
+    }
+    if (url.startsWith('/bitrix/')) {
+      const method = url.slice(8).replace(/\.json$/, ''), p = raw.length ? JSON.parse(raw) : {};
+      state.bitrixCalls.push({method, params: p});
+      if (state.failBitrix === 'http') return send(500, {error: 'INTERNAL_SERVER_ERROR', error_description: 'сбой'});
+      if (state.failBitrix === method) return send(400, {error: 'ACCESS_DENIED', error_description: 'нет прав'});
+      switch (method) {
+        case 'user.get': return send(200, {result: state.users, total: state.users.length});
+        case 'tasks.task.add': { const id = String(state.nextTask++); state.tasks.push({id, title: p.fields.TITLE, status: '2', deadline: p.fields.DEADLINE || null, responsibleId: String(p.fields.RESPONSIBLE_ID)}); return send(200, {result: {task: {id}}}); }
+        case 'tasks.task.get': { const t = state.tasks.find(x => x.id === String(p.taskId)); return t ? send(200, {result: {task: t}}) : send(400, {error: 'NOT_FOUND'}); }
+        case 'tasks.task.update': { const t = state.tasks.find(x => x.id === String(p.taskId)); if (!t) return send(400, {error: 'NOT_FOUND'}); if (p.fields.DEADLINE) t.deadline = p.fields.DEADLINE; if (p.fields.TITLE) t.title = p.fields.TITLE; return send(200, {result: {task: true}}); }
+        case 'tasks.task.delete': state.tasks = state.tasks.filter(x => x.id !== String(p.taskId)); return send(200, {result: {task: true}});
+        case 'tasks.task.list': return send(200, {result: {tasks: state.tasks.filter(t => !p.filter?.RESPONSIBLE_ID || t.responsibleId === String(p.filter.RESPONSIBLE_ID))}, total: state.tasks.length});
+        case 'im.message.add': state.messages.push({to: p.DIALOG_ID, text: p.MESSAGE}); return send(200, {result: 5000 + state.messages.length});
+        case 'crm.deal.list': return send(200, {result: [{ID: '31', TITLE: 'Внедрение Битрикс24 — ОсОО Ала-Тоо', STAGE_ID: 'NEW', OPPORTUNITY: '120000'}], total: 1});
+        default: return send(200, {result: true});
+      }
+    }
+    send(404, {error: 'not_found'});
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return {state, base, close: () => new Promise(r => { server.closeAllConnections?.(); server.close(r); })};
+}
+
+export const CODES = {akina: 'akina-very-long-code-1', bakyt: 'bakyt-very-long-code-2'};
+export function testConfig(mock, extra = {}) {
+  return readConfig({
+    JARVIS_USERS: `akina:${CODES.akina}:1;bakyt:${CODES.bakyt}:8`, SESSION_SECRET: 'test-secret',
+    JARVIS_DATA_DIR: extra.JARVIS_DATA_DIR || mkdtempSync(join(tmpdir(), 'jarvis3-')),
+    OPENAI_API_KEY: 'sk-test', OPENAI_BASE_URL: mock.base + '/openai',
+    ELEVENLABS_API_KEY: 'el-test', ELEVENLABS_VOICE_ID: 'voice1', ELEVENLABS_BASE_URL: mock.base + '/eleven',
+    BITRIX_WEBHOOK_URL: mock.base + '/bitrix', CONFIRM_MIN_AGE_MS: '0', TURNS_PER_MINUTE: '100000', ...extra
+  });
+}
+export async function startApp(mock, extra) {
+  const cfg = testConfig(mock, extra), app = createApp(cfg);
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  return {app, cfg, base, close: () => new Promise(r => { app.server.closeAllConnections?.(); app.server.close(r); })};
+}
+// Клиент одного устройства: хранит cookie, отправляет реплики, разбирает поток NDJSON.
+export async function device(base, code) {
+  const r = await fetch(base + '/api/login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({code})});
+  const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
+  async function turn(text, {barge = false, audio = false, signal} = {}) {
+    const res = await fetch(base + '/api/turn' + (barge ? '?barge=1' : ''), {method: 'POST', signal,
+      headers: {Cookie: cookie, 'Content-Type': audio ? 'audio/wav' : 'application/json'}, body: audio ? Buffer.alloc(8000, 1) : JSON.stringify({text})});
+    if (!res.ok) return {status: res.status, events: [], said: '', audioBytes: 0};
+    const events = (await res.text()).split('\n').filter(Boolean).map(l => JSON.parse(l));
+    return {status: 200, events, said: events.filter(e => e.t === 'say').map(e => e.text).join(' '),
+      audioBytes: events.filter(e => e.t === 'a').reduce((n, e) => n + Buffer.from(e.d, 'base64').length, 0),
+      done: events.find(e => e.t === 'done'), types: events.map(e => e.t)};
+  }
+  return {ok: r.ok, cookie, turn, get: p => fetch(base + p, {headers: {Cookie: cookie}})};
+}
+export const call = (name, args) => ({calls: [{name, args}]});

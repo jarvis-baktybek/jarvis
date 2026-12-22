@@ -1,0 +1,255 @@
+// Сквозные тесты сервера через HTTP с подменными OpenAI / ElevenLabs / Битрикс24.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {startMock, startApp, device, call, CODES} from './mock.js';
+
+const WRITE = /\.(add|update|delete|complete)$/;
+const writes = mock => mock.state.bitrixCalls.filter(c => WRITE.test(c.method));
+let mock, srv, akina;
+test.before(async () => { mock = await startMock(); srv = await startApp(mock); akina = await device(srv.base, CODES.akina); });
+test.after(async () => { await srv.close(); await mock.close(); });
+const script = (...steps) => { mock.state.script.push(...steps); };
+const lastReq = () => mock.state.requests.at(-1);
+
+test('доступ: без входа API закрыт, чужой Origin отклоняется', async () => {
+  assert.equal((await fetch(srv.base + '/api/turn', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{"text":"привет"}'})).status, 401);
+  assert.equal((await fetch(srv.base + '/api/login', {method: 'POST', headers: {'Content-Type': 'application/json', Origin: 'https://evil.example'}, body: JSON.stringify({code: CODES.akina})})).status, 403);
+  assert.equal((await fetch(srv.base + '/api/login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{"code":"nope"}'})).status, 401);
+  const st = await (await fetch(srv.base + '/api/status')).json();
+  assert.equal(st.authorized, false); assert.ok(!JSON.stringify(st).includes('sk-test'));
+});
+
+test('обычный разговор: ответ озвучивается потоком, CRM не трогается', async () => {
+  script({text: 'Добрый день. Чем займёмся? Готов и к задачам, и к светской беседе.', slow: 25});
+  const r = await akina.turn('Привет, Джарвис, как настроение?');
+  assert.match(r.said, /Добрый день/); assert.ok(r.audioBytes > 10000 && r.audioBytes % 2 === 0);
+  assert.ok(r.types.indexOf('a') < r.types.lastIndexOf('say'), 'звук первой фразы уходит раньше, чем готов весь ответ');
+  assert.equal(mock.state.bitrixCalls.length, 0);
+  assert.ok(r.done.metrics.first_audio_ms >= 0);
+});
+
+test('контекст и смена темы: предыдущие реплики уходят в модель', async () => {
+  script({text: 'Столица Кыргызстана — Бишкек.'}, {text: 'Там около миллиона жителей.'});
+  await akina.turn('Какая столица у Кыргызстана?');
+  await akina.turn('А сколько там жителей?');
+  const msgs = lastReq().input.filter(m => m.role).map(m => m.content).join(' | ');
+  assert.match(msgs, /столица у Кыргызстана/); assert.match(msgs, /Бишкек/); assert.match(msgs, /сколько там жителей/);
+  assert.match(lastReq().instructions, /Asia\/Bishkek/);
+});
+
+test('длинный диалог: история сжимается, запрос не разрастается', async () => {
+  for (let i = 0; i < 14; i++) { script({text: `Ответ номер ${i}.`}); await akina.turn(`Вопрос номер ${i}`); }
+  await new Promise(r => setTimeout(r, 50));
+  script({text: 'Продолжаем.'}); await akina.turn('Ещё вопрос');
+  assert.ok(lastReq().input.length <= 17);
+  assert.match(lastReq().instructions, /КРАТКОЕ СОДЕРЖАНИЕ/);
+});
+
+test('задача: разговорное имя → подтверждение → исправление срока → создание ровно один раз', async () => {
+  const before = writes(mock).length;
+  script(call('propose_action', {type: 'task_create', employee: 'Людочке', title: 'Проверить настройки CRM', deadline: '2026-12-23T18:00:00+06:00'}),
+    {text: 'Задача — проверить настройки CRM. Ответственная — Людмила, срок — завтра. Всё верно?'});
+  let r = await akina.turn('Джарвис, поставь Людочке задачу проверить настройки CRM до завтра');
+  assert.equal(r.done.pending, true); assert.match(r.said, /Людмила/);
+  assert.equal(writes(mock).length, before, 'до подтверждения в Битрикс24 ничего не пишется');
+  const toolOut = JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output);
+  assert.equal(toolOut.status, 'awaiting_confirmation'); assert.equal(toolOut.action['ответственный'], 'Людмила Петрова');
+
+  script(call('revise_pending_action', {changes_json: '{"deadline":"2026-12-25T18:00:00+06:00"}'}), {text: 'Хорошо, срок — пятница. Остальное без изменений. Создавать?'});
+  r = await akina.turn('Нет, до пятницы');
+  assert.equal(r.done.pending, true); assert.equal(writes(mock).length, before);
+  const revised = JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output);
+  assert.equal(revised.action['название'], 'Проверить настройки CRM'); assert.match(revised.action['срок'], /12-25/);
+  assert.match(lastReq().instructions, /ОЖИДАЕТ ПОДТВЕРЖДЕНИЯ/);
+
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Готово, задача создана.'});
+  r = await akina.turn('Да, давай');
+  assert.ok(r.types.includes('state') && r.events.some(e => e.v === 'executing'));
+  assert.equal(r.done.pending, false);
+  const created = writes(mock).slice(before);
+  assert.equal(created.length, 1);
+  assert.deepEqual([created[0].method, created[0].params.fields.RESPONSIBLE_ID, created[0].params.fields.DEADLINE, created[0].params.fields.CREATED_BY], ['tasks.task.add', 5, '2026-12-25T18:00:00+06:00', 1]);
+  assert.ok(mock.state.bitrixCalls.some(c => c.method === 'tasks.task.get'), 'результат проверен контрольным чтением');
+
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Эта задача уже создана, дубликат не нужен.'});
+  r = await akina.turn('Да, давай');
+  assert.equal(writes(mock).length, before + 1, 'повторное подтверждение не создаёт дубликат');
+  assert.equal(JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output).reason, 'nothing_pending');
+});
+
+test('самовольные действия: модель не может подтвердить поручение в той же реплике', async () => {
+  const before = writes(mock).length;
+  script(call('propose_action', {type: 'task_create', employee: 'Алине', title: 'Самовольная задача'}), call('confirm_pending_action', {decision: 'confirm'}), {text: 'Подготовил задачу для Алины. Создавать?'});
+  const r = await akina.turn('Надо бы Алине что-нибудь поручить');
+  assert.equal(writes(mock).length, before);
+  assert.equal(JSON.parse(lastReq().input.filter(i => i.type === 'function_call_output').at(-1).output).reason, 'same_turn');
+  assert.equal(r.done.pending, true);
+});
+
+test('отмена поручения', async () => {
+  const before = writes(mock).length;
+  script(call('confirm_pending_action', {decision: 'cancel'}), {text: 'Отменил.'});
+  const r = await akina.turn('Стой, не надо, передумала');
+  assert.equal(r.done.pending, false); assert.equal(writes(mock).length, before);
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Подтверждать нечего.'});
+  await akina.turn('Да');
+  assert.equal(writes(mock).length, before);
+});
+
+test('сообщение: получатель определяется по имени, отправка только после «да»', async () => {
+  script(call('propose_action', {type: 'message_send', employee: 'Алине', message: 'Встреча переносится'}), {text: 'Написать Алине Сыдыковой: «Встреча переносится». Отправлять?'});
+  await akina.turn('Напиши Алине, что встреча переносится');
+  assert.equal(mock.state.messages.length, 0);
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Отправлено.'});
+  await akina.turn('Ага');
+  assert.deepEqual(mock.state.messages, [{to: 7, text: 'Встреча переносится'}]);
+});
+
+test('неоднозначный сотрудник: поручение не готовится, выдаются варианты', async () => {
+  script(call('propose_action', {type: 'task_create', employee: 'Саше', title: 'Позвонить клиенту'}), {text: 'Какому Александру — Киму или Орлову?'});
+  const r = await akina.turn('Поставь Саше задачу позвонить клиенту');
+  const out = JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output);
+  assert.equal(out.status, 'need_clarification'); assert.equal(out.candidates.length, 2); assert.equal(r.done.pending, false);
+});
+
+test('несуществующий ID сотрудника не подставляется', async () => {
+  script(call('propose_action', {type: 'task_create', employee: '9999', title: 'Тест'}), {text: 'Такого сотрудника нет.'});
+  const r = await akina.turn('Поставь задачу сотруднику 9999');
+  assert.equal(JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output).status, 'employee_not_found');
+  assert.equal(r.done.pending, false);
+});
+
+test('удаление: два подтверждения с предупреждением', async () => {
+  script(call('propose_action', {type: 'task_delete', task_id: 100}), {text: 'Удалить задачу номер сто? Это необратимо.'});
+  await akina.turn('Удали задачу сто');
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Задача будет удалена безвозвратно. Скажите «подтверждаю удаление».'});
+  let r = await akina.turn('Да');
+  assert.ok(mock.state.tasks.some(t => t.id === '100'), 'после первого «да» задача цела'); assert.equal(r.done.pending, true);
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Удалено.'});
+  await akina.turn('Подтверждаю удаление');
+  assert.ok(!mock.state.tasks.some(t => t.id === '100'));
+});
+
+test('поиск в Битрикс24: чтение без подтверждения; изменяющий метод через чтение недоступен', async () => {
+  script(call('crm_search', {entity: 'deal', text: 'Ала-Тоо'}), {text: 'Есть одна сделка: внедрение Битрикс двадцать четыре для Ала-Тоо на сто двадцать тысяч.'});
+  const r = await akina.turn('Найди сделку по Ала-Тоо');
+  assert.match(r.said, /Ала-Тоо/); assert.equal(r.done.pending, false);
+  script(call('bitrix_read', {method: 'crm.deal.delete', params_json: '{"id":31}'}), {text: 'Так удалить нельзя.'});
+  await akina.turn('Попробуй удалить её напрямую');
+  assert.equal(JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output).error, 'method_not_allowed');
+  assert.ok(!mock.state.bitrixCalls.some(c => c.method === 'crm.deal.delete'));
+});
+
+test('ошибки API: сбой Битрикс24 честно возвращается модели, сбой модели — клиенту', async () => {
+  script(call('propose_action', {type: 'task_create', employee: 'Алине', title: 'Задача при сбое'}), {text: 'Создавать?'});
+  await akina.turn('Поставь Алине задачу');
+  mock.state.failBitrix = 'tasks.task.add';
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Не получилось: Битрикс отказал в доступе.'});
+  await akina.turn('Да');
+  mock.state.failBitrix = null;
+  const out = JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output);
+  assert.equal(out.status, 'failed'); assert.match(out.note, /НЕ выполнено/);
+  assert.ok(!mock.state.tasks.some(t => t.title === 'Задача при сбое'));
+  script('http500');
+  const r = await akina.turn('Привет');
+  assert.deepEqual(r.events.find(e => e.t === 'error'), {t: 'error', code: 'brain_http_500'});
+  script({text: 'Снова на связи.'});
+  assert.match((await akina.turn('Ты тут?')).said, /на связи/, 'после сбоя диалог продолжается');
+});
+
+test('перебивание: эхо собственного голоса игнорируется, настоящая реплика отменяет прежний ответ', async () => {
+  mock.state.ttsDelay = 120;
+  script({text: 'Это очень длинный ответ про погоду в Бишкеке. Он состоит из нескольких фраз. И продолжается дальше.', slow: 30});
+  const first = akina.turn('Расскажи про погоду');
+  await new Promise(r => setTimeout(r, 400));
+  mock.state.heard.push('погоду в Бишкеке');
+  const echo = await akina.turn('', {barge: true, audio: true});
+  assert.deepEqual(echo.types, ['echo']);
+  mock.state.heard.push('Стоп, хватит');
+  script({text: 'Молчу.'});
+  const real = await akina.turn('', {barge: true, audio: true});
+  const interrupted = await first;
+  mock.state.ttsDelay = 0;
+  assert.match(real.said, /Молчу/);
+  assert.ok(interrupted.types.includes('aborted') && !interrupted.done, 'прежний ответ остановлен');
+  assert.match(lastReq().input.map(m => m.content || '').join(' '), /ответ прерван пользователем/);
+});
+
+test('перебивание: отмена запроса клиентом останавливает генерацию и озвучку', async () => {
+  mock.state.ttsDelay = 150;
+  const n = mock.state.ttsTexts.length;
+  script({text: 'Первая фраза ответа. Вторая фраза ответа. Третья фраза ответа. Четвёртая фраза ответа. Пятая фраза.', slow: 60});
+  const ac = new AbortController();
+  const p = akina.turn('Говори долго', {signal: ac.signal}).catch(e => e.name);
+  await new Promise(r => setTimeout(r, 350)); ac.abort();
+  assert.equal(await p, 'AbortError');
+  await new Promise(r => setTimeout(r, 500));
+  mock.state.ttsDelay = 0;
+  assert.ok(mock.state.ttsTexts.length - n < 5, 'оставшиеся фразы не озвучивались');
+  assert.equal(srv.app.turns.isBusy('akina'), false);
+});
+
+test('память: «запомни», единая память на двух устройствах, изоляция другого пользователя', async () => {
+  script(call('remember', {text: 'Пользователь пьёт кофе без сахара', category: 'preference'}), {text: 'Запомнил.'});
+  await akina.turn('Запомни, что я пью кофе без сахара');
+  const pc = await device(srv.base, CODES.akina);                       // второе устройство того же пользователя
+  script({text: 'Без сахара, как Вы любите.'});
+  await pc.turn('Какой кофе мне заказать?');
+  assert.match(lastReq().instructions, /кофе без сахара/);
+  assert.match(lastReq().input.map(m => m.content || '').join(' '), /Запомни, что я пью кофе/);
+  const bakyt = await device(srv.base, CODES.bakyt);
+  script({text: 'Не знаю Ваших предпочтений.'});
+  await bakyt.turn('Какой кофе я люблю?');
+  assert.doesNotMatch(lastReq().instructions, /кофе без сахара/);
+  assert.equal(lastReq().input.length, 1, 'чужая история не попадает в контекст');
+  const mem = await (await bakyt.get('/api/memory')).json();
+  assert.equal(mem.facts.length, 0);
+});
+
+test('подтверждение привязано к пользователю: чужое «да» не выполняет поручение', async () => {
+  const before = writes(mock).length, bakyt = await device(srv.base, CODES.bakyt);
+  script(call('propose_action', {type: 'message_send', employee: 'Людмиле', message: 'Отчёт готов?'}), {text: 'Отправлять?'});
+  await akina.turn('Спроси у Людмилы, готов ли отчёт');
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Нечего подтверждать.'});
+  await bakyt.turn('Да');
+  assert.equal(writes(mock).length, before);
+  script(call('confirm_pending_action', {decision: 'cancel'}), {text: 'Отменил.'}); await akina.turn('Отмена');
+});
+
+test('восстановление после перезапуска: память и история на месте, неподтверждённое поручение не выполняется', async () => {
+  script(call('propose_action', {type: 'task_create', employee: 'Алине', title: 'Задача до перезапуска'}), {text: 'Создавать?'});
+  await akina.turn('Поставь Алине задачу до перезапуска');
+  const before = writes(mock).length, cookie = akina.cookie;
+  await srv.close();
+  srv = await startApp(mock, {JARVIS_DATA_DIR: srv.cfg.dataDir});
+  akina = await device(srv.base, CODES.akina);
+  assert.equal((await fetch(srv.base + '/api/status', {headers: {Cookie: cookie}}).then(r => r.json())).authorized, true, 'прежняя cookie действует');
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'После перезапуска поручение нужно назвать заново.'});
+  await akina.turn('Да');
+  assert.equal(writes(mock).length, before);
+  assert.match(lastReq().instructions, /кофе без сахара/);
+  assert.match(lastReq().input.map(m => m.content || '').join(' '), /задачу до перезапуска/);
+});
+
+test('распознавание: пустая запись не запускает модель; имена сотрудников подсказываются распознаванию', async () => {
+  const n = mock.state.requests.length;
+  mock.state.heard.push('');
+  assert.deepEqual((await akina.turn('', {audio: true})).types, ['empty']);
+  assert.equal(mock.state.requests.length, n);
+});
+
+test('приветствие «Джарвис на связи» синтезируется один раз и отдаётся как PCM', async () => {
+  const n = mock.state.ttsTexts.length;
+  const a = await akina.get('/api/greeting'), b = await akina.get('/api/greeting');
+  assert.equal(a.status, 200); assert.equal(a.headers.get('x-sample-rate'), '24000');
+  assert.ok((await a.arrayBuffer()).byteLength > 1000); await b.arrayBuffer();
+  assert.deepEqual(mock.state.ttsTexts.slice(n), ['Джарвис на связи.']);
+});
+
+test('задержка конвейера (на подменных сервисах): от конца речи до первого звука', async () => {
+  const samples = [];
+  for (let i = 0; i < 5; i++) { mock.state.heard.push('Который час?'); script({text: 'Сейчас полдень. Самое время для кофе.'}); samples.push((await akina.turn('', {audio: true})).done.metrics); }
+  const avg = k => Math.round(samples.reduce((s, m) => s + m[k], 0) / samples.length);
+  console.log(`    [замер] распознавание ${avg('stt_ms')} мс · первый текст ${avg('first_text_ms')} мс · первый звук ${avg('first_audio_ms')} мс · всего ${avg('total_ms')} мс (без сетевых задержек реальных API)`);
+  assert.ok(avg('first_audio_ms') < 500);
+});

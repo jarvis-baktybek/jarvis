@@ -1,0 +1,12 @@
+{
+  "name": "jarvis-voice-assistant",
+  "private": true,
+  "version": "3.1.0",
+  "description": "JARVIS 3.0 — персональный голосовой ассистент (Responses API + ElevenLabs TTS + Битрикс24)",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/unit.test.js tests/integration.test.js tests/dot.test.js tests/client.test.js"
+  }
+}
