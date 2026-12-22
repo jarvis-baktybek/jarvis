@@ -140,6 +140,57 @@ test('поиск в Битрикс24: чтение без подтвержден
   assert.ok(!mock.state.bitrixCalls.some(c => c.method === 'crm.deal.delete'));
 });
 
+test('аналитика сделок: выручка за период считается сервером по всем страницам', async () => {
+  script(call('deals_report', {date_from: '2026-12-01', date_to: '2026-12-31'}), {text: 'За декабрь две успешные сделки на двести тысяч сомов.'});
+  await akina.turn('Какая выручка за декабрь?');
+  let out = JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output);
+  assert.equal(out.deals, 2); assert.deepEqual(out.sum, {KGS: 200000.5}); assert.equal(out.status, 'успешные'); assert.equal(out.partial, undefined);
+  script(call('deals_report', {date_from: '2026-12-01', date_to: '2026-12-31', status: 'all', date_field: 'closed', group_by: 'employee'}), {text: 'Разбивка готова.'});
+  await akina.turn('А по сотрудникам, включая проигранные?');
+  out = JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output);
+  assert.equal(out.deals, 3); assert.equal(out.by_result['проигранные'].count, 1);
+  assert.deepEqual(out.groups.map(g => [g.name, g.count]), [['Алина Сыдыкова', 2], ['Людмила Петрова', 1]]);
+  assert.equal(writes(mock).filter(c => c.method.startsWith('crm.deal')).length, 0, 'отчёт ничего не меняет');
+});
+
+test('задачи: «сколько у меня задач» — только незавершённые и число просроченных', async () => {
+  script(call('find_tasks', {employee: 'я'}), {text: 'У Вас нет открытых задач.'});
+  await akina.turn('Сколько у меня задач?');
+  const req = mock.state.bitrixCalls.filter(c => c.method === 'tasks.task.list' && !c.params.filter['<DEADLINE']).at(-1);
+  assert.equal(req.params.filter['<REAL_STATUS'], 5); assert.equal(req.params.filter.RESPONSIBLE_ID, 1);
+  const out = JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output);
+  assert.equal(out.scope, 'только незавершённые'); assert.equal(typeof out.overdue, 'number');
+});
+
+test('встреча с сотрудником: он добавляется участником; встречу можно изменить; всё через подтверждение', async () => {
+  script(call('propose_action', {type: 'event_create', title: 'Обсуждение внедрения', deadline: '2026-12-24T15:00:00+06:00', attendees: ['Алине', 'Людочке']}), {text: 'Встреча с Алиной и Людмилой завтра в три. Создавать?'});
+  await akina.turn('Назначь встречу с Алиной и Людочкой послезавтра в три');
+  assert.equal(mock.state.events.length, 0);
+  assert.equal(JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output).action['участники'], 'Алина Сыдыкова, Людмила Петрова');
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Готово.'});
+  await akina.turn('Ооба');
+  assert.deepEqual(mock.state.events[0].attendees, [1, 7, 5]); assert.equal(mock.state.events[0].is_meeting, 'Y'); assert.equal(mock.state.events[0].to, '2026-12-24T10:00:00.000Z');
+  script(call('propose_action', {type: 'event_update', entity_id: 701, deadline: '2026-12-24T16:00:00+06:00'}), {text: 'Перенести на четыре?'});
+  await akina.turn('Перенеси её на четыре');
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Перенёс.'});
+  await akina.turn('Да');
+  assert.equal(mock.state.events[1].update.from, '2026-12-24T16:00:00+06:00'); assert.equal(mock.state.events[1].update.id, 701);
+});
+
+test('сделка: поле редактируется через подтверждение', async () => {
+  script(call('propose_action', {type: 'crm_update', entity: 'deal', entity_id: 32, fields_json: '{"OPPORTUNITY":95000}'}), {text: 'Изменить сумму сделки на девяносто пять тысяч?'});
+  await akina.turn('Поменяй сумму в сделке по клинике на девяносто пять тысяч');
+  assert.ok(!mock.state.bitrixCalls.some(c => c.method === 'crm.deal.update'));
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Сумма обновлена.'});
+  await akina.turn('Да');
+  assert.deepEqual(mock.state.bitrixCalls.find(c => c.method === 'crm.deal.update').params, {id: 32, fields: {OPPORTUNITY: 95000}});
+});
+
+test('характер: в инструкции — краткость, два языка, не справочник', () => {
+  const ins = lastReq().instructions;
+  assert.match(ins, /кыргызском/); assert.match(ins, /не справочник и не калькулятор/); assert.match(ins, /одна-две короткие фразы/); assert.match(ins, /Юмор/);
+});
+
 test('ошибки API: сбой Битрикс24 честно возвращается модели, сбой модели — клиенту', async () => {
   script(call('propose_action', {type: 'task_create', employee: 'Алине', title: 'Задача при сбое'}), {text: 'Создавать?'});
   await akina.turn('Поставь Алине задачу');

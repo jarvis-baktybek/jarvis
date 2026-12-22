@@ -6,8 +6,10 @@ export function createStt(cfg, {fetchImpl = fetch} = {}) {
     const form = new FormData();
     form.append('file', new Blob([buffer], {type: mime}), `utterance.${ext}`);
     form.append('model', cfg.openai.sttModel);
-    if (process.env.OPENAI_STT_LANGUAGE !== 'auto') form.append('language', process.env.OPENAI_STT_LANGUAGE || 'ru');
-    form.append('prompt', ('Джарвис, Битрикс24, CRM, сделка, лид, задача. ' + hints).slice(0, 900));
+    // Язык не фиксируем: пользователь говорит по-русски и по-кыргызски. Жёстко задать можно через OPENAI_STT_LANGUAGE=ru.
+    const lang = process.env.OPENAI_STT_LANGUAGE;
+    if (lang && lang !== 'auto') form.append('language', lang);
+    form.append('prompt', ('Разговор на русском или кыргызском языке. Джарвис, Битрикс24, CRM, сделка, лид, задача, жолугушуу, тапшырма, бүтүм. ' + hints).slice(0, 900));
     const r = await fetchImpl(`${cfg.openai.base}/audio/transcriptions`, {method: 'POST', headers: {Authorization: `Bearer ${cfg.openai.key}`}, body: form,
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(40000)]) : AbortSignal.timeout(40000)});
     if (!r.ok) throw new Error('stt_http_' + r.status);
@@ -24,7 +26,7 @@ export function createTts(cfg, {fetchImpl = fetch} = {}) {
   function open(text, signal) {
     return fetchImpl(url, {method: 'POST', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60000)]) : AbortSignal.timeout(60000),
       headers: {'xi-api-key': e.key, 'Content-Type': 'application/json', Accept: 'audio/pcm'},
-      body: JSON.stringify({text, model_id: e.model, ...(/(v2_5|v3)/.test(e.model) ? {language_code: 'ru'} : {}), voice_settings: {stability: 0.5, similarity_boost: 0.8}})});
+      body: JSON.stringify({text, model_id: e.model, voice_settings: {stability: 0.5, similarity_boost: 0.8}})});
   }
   // PCM16 mono little-endian, куски по ~120 мс с чётным числом байт.
   async function* read(response, min = Math.round(e.sampleRate * 2 * 0.12)) {

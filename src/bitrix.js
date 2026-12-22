@@ -10,7 +10,7 @@ export const READ_METHODS = new Set([
   'crm.status.list', 'crm.dealcategory.list', 'crm.dealcategory.stage.list', 'crm.category.list',
   'crm.activity.list', 'crm.item.list', 'crm.item.get', 'crm.timeline.comment.list',
   'calendar.event.get', 'calendar.event.getbyid', 'calendar.section.get', 'im.recent.list', 'im.counters.get', 'im.dialog.messages.get',
-  'crm.dealcategory.default.get'
+  'crm.dealcategory.default.get', 'crm.currency.list'
 ]);
 export const WRITE_METHODS = new Set([
   'tasks.task.add', 'tasks.task.update', 'tasks.task.complete', 'tasks.task.delete', 'task.commentitem.add',

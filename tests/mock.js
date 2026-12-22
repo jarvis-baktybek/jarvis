@@ -18,7 +18,13 @@ export async function startMock() {
       {ID: '9', NAME: 'Александр', LAST_NAME: 'Орлов', WORK_POSITION: 'Продажи'}
     ],
     tasks: [{id: '100', title: 'Настроить телефонию SIPUNI', status: '2', deadline: '2026-12-01T18:00:00+06:00', responsibleId: '7'}],
-    messages: [], nextTask: 101
+    messages: [], nextTask: 101, events: [],
+    deals: [
+      {ID: '31', TITLE: 'Внедрение Битрикс24 — ОсОО Ала-Тоо', STAGE_ID: 'WON', STAGE_SEMANTIC_ID: 'S', OPPORTUNITY: '120000.00', CURRENCY_ID: 'KGS', ASSIGNED_BY_ID: '5', DATE_CREATE: '2026-11-20T10:00:00+06:00', CLOSEDATE: '2026-12-05T00:00:00+06:00'},
+      {ID: '32', TITLE: 'SIPUNI для клиники', STAGE_ID: 'WON', STAGE_SEMANTIC_ID: 'S', OPPORTUNITY: '80000.50', CURRENCY_ID: 'KGS', ASSIGNED_BY_ID: '7', DATE_CREATE: '2026-12-01T10:00:00+06:00', CLOSEDATE: '2026-12-15T00:00:00+06:00'},
+      {ID: '33', TITLE: 'amoCRM для магазина', STAGE_ID: 'LOSE', STAGE_SEMANTIC_ID: 'F', OPPORTUNITY: '50000', CURRENCY_ID: 'KGS', ASSIGNED_BY_ID: '7', DATE_CREATE: '2026-12-02T10:00:00+06:00', CLOSEDATE: '2026-12-10T00:00:00+06:00'},
+      {ID: '34', TITLE: 'Старая сделка', STAGE_ID: 'WON', STAGE_SEMANTIC_ID: 'S', OPPORTUNITY: '999999', CURRENCY_ID: 'KGS', ASSIGNED_BY_ID: '5', DATE_CREATE: '2026-09-01T10:00:00+06:00', CLOSEDATE: '2026-10-01T00:00:00+06:00'}
+    ]
   };
   const read = async req => { const c = []; for await (const x of req) c.push(x); return Buffer.concat(c); };
   const server = createServer(async (req, res) => {
@@ -65,7 +71,18 @@ export async function startMock() {
         case 'tasks.task.delete': state.tasks = state.tasks.filter(x => x.id !== String(p.taskId)); return send(200, {result: {task: true}});
         case 'tasks.task.list': return send(200, {result: {tasks: state.tasks.filter(t => !p.filter?.RESPONSIBLE_ID || t.responsibleId === String(p.filter.RESPONSIBLE_ID))}, total: state.tasks.length});
         case 'im.message.add': state.messages.push({to: p.DIALOG_ID, text: p.MESSAGE}); return send(200, {result: 5000 + state.messages.length});
-        case 'crm.deal.list': return send(200, {result: [{ID: '31', TITLE: 'Внедрение Битрикс24 — ОсОО Ала-Тоо', STAGE_ID: 'NEW', OPPORTUNITY: '120000'}], total: 1});
+        case 'crm.deal.list': {
+          const f = p.filter || {};
+          let rows = state.deals.filter(d => Object.entries(f).every(([k, v]) => {
+            const m = k.match(/^(>=|<=|%)?(.+)$/), val = d[m[2]];
+            return m[1] === '>=' ? Date.parse(val) >= Date.parse(v) : m[1] === '<=' ? Date.parse(val) <= Date.parse(v) : m[1] === '%' ? String(val).includes(v) : String(val) === String(v);
+          }));
+          const start = Number(p.start) || 0, page = rows.slice(start, start + 2);         // страница по 2 — проверяем постраничную выгрузку
+          return send(200, {result: page, total: rows.length, ...(start + 2 < rows.length ? {next: start + 2} : {})});
+        }
+        case 'calendar.event.add': state.events.push(p); return send(200, {result: 700 + state.events.length});
+        case 'calendar.event.update': state.events.push({update: p}); return send(200, {result: p.id});
+        case 'crm.status.list': return send(200, {result: [{ENTITY_ID: 'DEAL_STAGE', STATUS_ID: 'WON', NAME: 'Сделка успешна'}, {ENTITY_ID: 'DEAL_STAGE', STATUS_ID: 'LOSE', NAME: 'Сделка провалена'}]});
         default: return send(200, {result: true});
       }
     }
