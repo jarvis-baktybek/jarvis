@@ -1,7 +1,7 @@
 // Одна реплика диалога: (аудио → текст) → модель с инструментами → фразы → потоковая озвучка.
 // Клиенту уходит поток NDJSON: {t:'heard'} {t:'state'} {t:'say'} {t:'a',d:<base64 PCM>} {t:'done'}.
 import {randomUUID} from 'node:crypto';
-import {createChunker} from './speech.js';
+import {createChunker, isKyrgyz} from './speech.js';
 import {buildInstructions} from './brain.js';
 import {norm} from './names.js';
 import {fullName} from './bitrix.js';
@@ -59,9 +59,9 @@ export function createTurns({cfg, brain, stt, tts, tools, memory, gate, bitrix, 
 
       // 4. Озвучка по фразам: запрос следующей фразы уходит, пока звучит текущая
       const queue = [];
-      let pumping = null, ttsFailed = false;
+      let pumping = null, ttsFailed = false, ky = false;
       // Одновременно открыто не более двух запросов к ElevenLabs: текущая фраза и следующая (лимиты тарифа на параллельные запросы).
-      const prefetch = () => { for (const item of queue.slice(0, 2)) if (!item.res) { item.res = tts.open(item.sentence, controller.signal); item.res.catch(() => {}); } };
+      const prefetch = () => { for (const item of queue.slice(0, 2)) if (!item.res) { item.res = tts.open(item.sentence, controller.signal, item.lang); item.res.catch(() => {}); } };
       const pump = async () => {
         while (queue.length && !controller.signal.aborted) {
           prefetch();
@@ -83,7 +83,9 @@ export function createTurns({cfg, brain, stt, tts, tools, memory, gate, bitrix, 
         if (metrics.first_text_ms == null) metrics.first_text_ms = clock() - t0;
         emit({t: 'say', text: sentence});
         if (!tts.ready || ttsFailed) return;
-        queue.push({sentence, res: null});
+        // Язык ответа определяется один раз на реплику: по словам пользователя и по началу ответа.
+        if (!ky && (isKyrgyz(text) || isKyrgyz(spoken))) ky = true;
+        queue.push({sentence, res: null, lang: ky ? 'ky' : 'ru'});
         prefetch();
         if (!pumping) pumping = pump().finally(() => { pumping = null; });
       };

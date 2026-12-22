@@ -42,6 +42,8 @@ export function readConfig(env = process.env) {
       voice: set(env.ELEVENLABS_VOICE_ID) ? env.ELEVENLABS_VOICE_ID : '',
       base: trimUrl(env.ELEVENLABS_BASE_URL || 'https://api.elevenlabs.io'),
       model: env.ELEVENLABS_MODEL_ID || 'eleven_flash_v2_5',
+      // Кыргызский: eleven_flash_v2_5 его не поддерживает, поэтому кыргызские фразы озвучивает другая модель (с запасной).
+      modelKy: (env.ELEVENLABS_MODEL_ID_KY || 'eleven_v4_turbo,eleven_v4').split(',').map(x => x.trim()).filter(Boolean),
       sampleRate: num(env.ELEVENLABS_SAMPLE_RATE, 24000)
     },
     bitrix: {

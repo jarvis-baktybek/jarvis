@@ -191,6 +191,24 @@ test('характер: в инструкции — краткость, два �
   assert.match(ins, /кыргызском/); assert.match(ins, /не справочник и не калькулятор/); assert.match(ins, /одна-две короткие фразы/); assert.match(ins, /Юмор/);
 });
 
+test('кыргызский: ответ озвучивает модель с поддержкой кыргызского; при отказе — запасная; русский остаётся на быстрой', async () => {
+  let n = mock.state.ttsCalls.length;
+  script({text: 'Саламатсызбы! Бүгүн сизде эки тапшырма бар.'});
+  const r = await akina.turn('Саламатсызбы, бүгүн менде канча тапшырма бар?');
+  assert.ok(r.audioBytes > 0);
+  assert.deepEqual([...new Set(mock.state.ttsCalls.slice(n).map(c => c.model + '/' + c.lang))], ['eleven_v4_turbo/ky']);
+  mock.state.rejectTtsModel = 'eleven_v4_turbo'; n = mock.state.ttsCalls.length;
+  script({text: 'Макул, азыр карап берем.'});
+  const r2 = await akina.turn('Жолугушууларды айтыңыз');
+  mock.state.rejectTtsModel = null;
+  assert.ok(r2.audioBytes > 0, 'звук есть и при отказе первой модели');
+  assert.ok(mock.state.ttsCalls.slice(n).some(c => c.model === 'eleven_v4' && c.lang === 'ky'));
+  n = mock.state.ttsCalls.length;
+  script({text: 'Конечно, продолжаем по-русски.'});
+  await akina.turn('Давай по-русски');
+  assert.deepEqual([...new Set(mock.state.ttsCalls.slice(n).map(c => c.model + '/' + c.lang))], ['eleven_flash_v2_5/ru']);
+});
+
 test('ошибки API: сбой Битрикс24 честно возвращается модели, сбой модели — клиенту', async () => {
   script(call('propose_action', {type: 'task_create', employee: 'Алине', title: 'Задача при сбое'}), {text: 'Создавать?'});
   await akina.turn('Поставь Алине задачу');

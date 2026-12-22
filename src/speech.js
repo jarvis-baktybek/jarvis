@@ -22,11 +22,21 @@ export function createStt(cfg, {fetchImpl = fetch} = {}) {
 export function createTts(cfg, {fetchImpl = fetch} = {}) {
   const e = cfg.eleven;
   const url = `${e.base}/v1/text-to-speech/${encodeURIComponent(e.voice)}/stream?output_format=pcm_${e.sampleRate}`;
+  const body = (text, model, lang) => JSON.stringify({text, model_id: model, ...(/(v2_5|v3|v4)/.test(model) ? {language_code: lang} : {}), voice_settings: {stability: 0.5, similarity_boost: 0.8}});
+  let kyModels = [...e.modelKy];       // первая рабочая модель запоминается
   // Запрос уходит сразу (чтобы следующая фраза готовилась, пока звучит текущая); тело читается позже.
-  function open(text, signal) {
-    return fetchImpl(url, {method: 'POST', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60000)]) : AbortSignal.timeout(60000),
-      headers: {'xi-api-key': e.key, 'Content-Type': 'application/json', Accept: 'audio/pcm'},
-      body: JSON.stringify({text, model_id: e.model, voice_settings: {stability: 0.5, similarity_boost: 0.8}})});
+  async function open(text, signal, lang = 'ru') {
+    const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(60000)]) : AbortSignal.timeout(60000);
+    const call = model => fetchImpl(url, {method: 'POST', signal: sig, headers: {'xi-api-key': e.key, 'Content-Type': 'application/json', Accept: 'audio/pcm'}, body: body(text, model, lang)});
+    if (lang !== 'ky') return call(e.model);
+    for (const model of [...kyModels]) {
+      const last = await call(model);
+      if (last.ok) { kyModels = [model, ...kyModels.filter(m => m !== model)]; return last; }
+      if (![400, 404, 422].includes(last.status)) return last;       // не «модель не подходит» — пробовать другую бессмысленно
+      try { await last.body?.cancel(); } catch {}
+    }
+    // Ни одна кыргызская модель не подошла — лучше ответить основной моделью, чем промолчать.
+    return fetchImpl(url, {method: 'POST', signal: sig, headers: {'xi-api-key': e.key, 'Content-Type': 'application/json', Accept: 'audio/pcm'}, body: JSON.stringify({text, model_id: e.model, voice_settings: {stability: 0.5, similarity_boost: 0.8}})});
   }
   // PCM16 mono little-endian, куски по ~120 мс с чётным числом байт.
   async function* read(response, min = Math.round(e.sampleRate * 2 * 0.12)) {
@@ -68,4 +78,10 @@ export function createChunker(onSentence) {
     }
   }
   return {push(d) { buf += d; cut(); }, end() { const s = clean(buf); buf = ''; if (s) onSentence(s); }};
+}
+
+// Кыргызская ли это речь: характерные буквы или частые слова. Нужна только для выбора голосовой модели.
+export function isKyrgyz(text) {
+  const t = String(text || '').toLowerCase();
+  return /[ңөү]/.test(t) || /(^|[^а-яё])(ооба|жок|макул|эмес|керек|болот|менен|кандай|рахмат|саламатсызбы|жакшы|тапшырма|жолугушуу|эртең|азыр|канча|сиз|бар|кылам|кылдым|бердим|айтыңыз)(?![а-яёңөү])/.test(t);
 }

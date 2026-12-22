@@ -9,7 +9,7 @@ import {createApp} from '../server.js';
 
 export async function startMock() {
   const state = {
-    script: [], heard: [], requests: [], ttsTexts: [], ttsDelay: 0, failBitrix: null, bitrixCalls: [],
+    script: [], heard: [], requests: [], ttsTexts: [], ttsCalls: [], rejectTtsModel: null, ttsDelay: 0, failBitrix: null, bitrixCalls: [],
     users: [
       {ID: '1', NAME: 'Акина', LAST_NAME: 'Джумабаева', WORK_POSITION: 'Директор'},
       {ID: '5', NAME: 'Людмила', LAST_NAME: 'Петрова', WORK_POSITION: 'Менеджер CRM'},
@@ -53,7 +53,9 @@ export async function startMock() {
       return res.end();
     }
     if (url.startsWith('/eleven/v1/text-to-speech/')) {
-      state.ttsTexts.push(JSON.parse(raw).text);
+      const tb = JSON.parse(raw); state.ttsCalls.push({model: tb.model_id, lang: tb.language_code, text: tb.text});
+      if (state.rejectTtsModel === tb.model_id) return send(400, {detail: {status: 'model_not_supported'}});
+      state.ttsTexts.push(tb.text);
       res.writeHead(200, {'Content-Type': 'audio/pcm'});
       for (let i = 0; i < 4; i++) { if (state.ttsDelay) await new Promise(r => setTimeout(r, state.ttsDelay)); if (res.destroyed) return; res.write(Buffer.alloc(4801, i + 1)); }
       return res.end();
