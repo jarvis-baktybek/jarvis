@@ -177,6 +177,25 @@ test('встреча с сотрудником: он добавляется уч
   assert.equal(mock.state.events[1].update.from, '2026-12-24T16:00:00+06:00'); assert.equal(mock.state.events[1].update.id, 701);
 });
 
+test('встреча: место проведения и напоминания передаются в календарь', async () => {
+  const n = mock.state.events.length;
+  script(call('propose_action', {type: 'event_create', title: 'Презентация клиенту', deadline: '2026-12-25T11:00:00+06:00', location: 'Офис, переговорная 2', remind_minutes: [15, 60, 1440]}), {text: 'Встреча в переговорной, напомню за пятнадцать минут, за час и за день. Создавать?'});
+  await akina.turn('Поставь презентацию клиенту в пятницу в одиннадцать в переговорной два, напомни за пятнадцать минут, за час и за день');
+  const human = JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output).action;
+  assert.equal(human['место'], 'Офис, переговорная 2'); assert.equal(human['напоминание'], 'за 15 мин, за 1 ч, за 1 дн.');
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Готово.'});
+  await akina.turn('Да');
+  const ev = mock.state.events[n];
+  assert.equal(ev.location, 'Офис, переговорная 2');
+  assert.deepEqual(ev.remind, [{type: 'min', count: 15}, {type: 'hour', count: 1}, {type: 'day', count: 1}]);
+  script(call('propose_action', {type: 'event_update', entity_id: 705, location: 'Zoom', remind_minutes: [30]}), {text: 'Перенести в Zoom и напомнить за полчаса?'});
+  await akina.turn('Перенеси её в зум и напомни за полчаса');
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Изменил.'});
+  await akina.turn('Да');
+  const up = mock.state.events.at(-1).update;
+  assert.equal(up.location, 'Zoom'); assert.deepEqual(up.remind, [{type: 'min', count: 30}]); assert.equal(up.from, undefined, 'время не тронуто');
+});
+
 test('сделка: поле редактируется через подтверждение', async () => {
   script(call('propose_action', {type: 'crm_update', entity: 'deal', entity_id: 32, fields_json: '{"OPPORTUNITY":95000}'}), {text: 'Изменить сумму сделки на девяносто пять тысяч?'});
   await akina.turn('Поменяй сумму в сделке по клинике на девяносто пять тысяч');
@@ -298,6 +317,22 @@ test('восстановление после перезапуска: памят
   assert.equal(writes(mock).length, before);
   assert.match(lastReq().instructions, /кофе без сахара/);
   assert.match(lastReq().input.map(m => m.content || '').join(' '), /задачу до перезапуска/);
+});
+
+test('обновление страницы: контекст разговора очищается, «запомни…» остаётся, ожидающее поручение отменяется', async () => {
+  script(call('propose_action', {type: 'message_send', employee: 'Алине', message: 'Привет'}), {text: 'Отправлять?'});
+  await akina.turn('Напиши Алине привет');
+  const before = writes(mock).length;
+  const r = await fetch(srv.base + '/api/session/new', {method: 'POST', headers: {Cookie: akina.cookie}});
+  assert.equal(r.status, 200);
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Подтверждать нечего.'});
+  await akina.turn('Да');
+  assert.equal(writes(mock).length, before, 'поручение, начатое до обновления, не выполняется');
+  const first = mock.state.requests.filter(x => x.stream).at(-2);
+  assert.equal(first.input.length, 1, 'прошлые реплики в модель не уходят');
+  assert.doesNotMatch(first.instructions, /КРАТКОЕ СОДЕРЖАНИЕ|ПОСЛЕДНИЕ ПОРУЧЕНИЯ/);
+  assert.match(first.instructions, /кофе без сахара/, 'долгосрочная память сохранена');
+  assert.equal((await fetch(srv.base + '/api/session/new', {method: 'POST'})).status, 401);
 });
 
 test('распознавание: пустая запись не запускает модель; имена сотрудников подсказываются распознаванию', async () => {

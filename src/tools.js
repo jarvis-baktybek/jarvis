@@ -43,6 +43,8 @@ export function toolSchemas({crm, dot}) {
       {type: {type: 'string', enum: ['task_create', 'task_update', 'task_complete', 'task_delete', 'task_comment', 'message_send', 'crm_create', 'crm_update', 'crm_delete', 'crm_comment', 'event_create', 'event_update', 'event_delete'].concat(dot ? ['dot_delegate'] : [])},
        employee: S('Ответственный или получатель: имя как услышал, либо ID'),
        attendees: {type: 'array', items: {type: 'string'}, description: 'Участники встречи (event_create/event_update): имена сотрудников как услышал'},
+       location: S('Место проведения встречи (event_create/event_update): адрес, кабинет, «Zoom» и т. п.'),
+       remind_minutes: {type: 'array', items: {type: 'integer'}, description: 'Напоминания о встрече: за сколько минут до начала, например [15] или [60, 1440] (час и сутки)'},
        title: S('Название задачи/лида/сделки'), description: S('Описание'),
        deadline: S('Срок задачи или начало встречи в ISO 8601 с часовым поясом, например 2026-12-25T18:00:00+06:00'),
        end: S('Окончание встречи в ISO 8601 (для event_create; по умолчанию час после начала)'),
@@ -103,6 +105,11 @@ export function createTools({cfg, bitrix, gate, memory, dot = null, clock = Date
       if (!guests.some(g => g.id === r.user.id)) guests.push(r.user);
     }
     if (person && /^event_/.test(type) && !guests.some(g => g.id === person.id)) guests.push(person);
+    // Напоминания: минуты → формат календаря Битрикс24 (минуты / часы / дни).
+    const mins = (Array.isArray(a.remind_minutes) ? a.remind_minutes : []).map(Number).filter(m => Number.isInteger(m) && m > 0 && m <= 43200).slice(0, 5);
+    const remind = mins.map(m => m % 1440 === 0 ? {type: 'day', count: m / 1440} : m % 60 === 0 ? {type: 'hour', count: m / 60} : {type: 'min', count: m});
+    const remindText = mins.length ? mins.map(m => m % 1440 === 0 ? `за ${m / 1440} дн.` : m % 60 === 0 ? `за ${m / 60} ч` : `за ${m} мин`).join(', ') : undefined;
+    const place = String(a.location || '').trim().slice(0, 250);
     if (a.deadline && !isoOk(a.deadline)) need(false, 'deadline в формате ISO 8601 с часовым поясом');
     if (a.deadline && Date.parse(a.deadline) < clock() - 60000 && type !== 'task_update') out.warning = 'Срок уже в прошлом — уточни у пользователя.';
     const fields = parseJson(a.fields_json);
@@ -184,8 +191,9 @@ export function createTools({cfg, bitrix, gate, memory, dot = null, clock = Date
         const others = guests.filter(g => g.id !== user.bitrixId);
         out.method = 'calendar.event.add';
         out.params = {type: 'user', ownerId: user.bitrixId, name: a.title.trim().slice(0, 250), description: String(a.description || '').slice(0, 2000), from: a.deadline, to,
+          ...(place ? {location: place} : {}), ...(remind.length ? {remind} : {}),
           ...(others.length ? {is_meeting: 'Y', host: user.bitrixId, attendees: [user.bitrixId, ...others.map(g => g.id)], meeting: {notify: true, reinvite: false, allow_invite: false, hide_guests: false}} : {})};
-        out.human = {действие: 'создать встречу в календаре', название: a.title.trim(), начало: a.deadline, окончание: to, участники: others.length ? others.map(fullName).join(', ') : undefined};
+        out.human = {действие: 'создать встречу в календаре', название: a.title.trim(), начало: a.deadline, окончание: to, место: place || undefined, напоминание: remindText, участники: others.length ? others.map(fullName).join(', ') : undefined};
         break;
       }
       case 'event_update': {
@@ -196,10 +204,12 @@ export function createTools({cfg, bitrix, gate, memory, dot = null, clock = Date
         if (a.description) f.description = String(a.description).slice(0, 2000);
         if (a.deadline) { f.from = a.deadline; f.to = a.end || new Date(Date.parse(a.deadline) + 3600000).toISOString(); }
         else if (a.end) f.to = a.end;
+        if (place) f.location = place;
+        if (remind.length) f.remind = remind;
         if (others.length) Object.assign(f, {is_meeting: 'Y', host: user.bitrixId, attendees: [user.bitrixId, ...others.map(g => g.id)]});
         need(Object.keys(f).length, 'что именно изменить во встрече');
         out.method = 'calendar.event.update'; out.params = {id: int(a.entity_id), type: 'user', ownerId: user.bitrixId, ...f};
-        out.human = {действие: 'изменить встречу в календаре', событие: int(a.entity_id), название: a.title || undefined, начало: f.from, окончание: f.to, участники: others.length ? others.map(fullName).join(', ') : undefined};
+        out.human = {действие: 'изменить встречу в календаре', событие: int(a.entity_id), название: a.title || undefined, начало: f.from, окончание: f.to, место: place || undefined, напоминание: remindText, участники: others.length ? others.map(fullName).join(', ') : undefined};
         break;
       }
       case 'event_delete':

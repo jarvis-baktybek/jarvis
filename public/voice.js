@@ -30,10 +30,13 @@
   }
   form.addEventListener('submit', async e => {
     e.preventDefault(); authError.textContent = '';
-    try { await api('/api/login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({code: pin.value})}); pin.value = ''; await refreshStatus(); }
+    try { await api('/api/login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({code: pin.value})}); pin.value = ''; await refreshStatus(); await freshSession(); }
     catch (err) { authError.textContent = err.message === 'wrong_code' ? 'Неверный код доступа' : err.message === 'too_many_attempts' ? 'Слишком много попыток. Подождите 15 минут' : 'Не удалось войти'; }
   });
-  void refreshStatus();
+  // При каждой загрузке страницы контекст разговора на сервере очищается (память «запомни…» остаётся).
+  let freshStarted = false;
+  async function freshSession() { if (freshStarted || !authorized) return; freshStarted = true; try { await api('/api/session/new', {method: 'POST'}); } catch { freshStarted = false; } }
+  void refreshStatus().then(freshSession);
 
   function set(next, detail) { phase = next; UI.setState(next); if (detail) UI.setDetail(detail); if (vad) vad.setMode(next === 'speaking' ? 'barge' : 'normal'); }
 
@@ -114,7 +117,7 @@
     vad = A.createVad({rate: 16000, onStart: onSpeechStart, onEnd: onSpeechEnd, onLevel: v => { micLevel = v; }});
     const feed = frame => { if (phase !== 'idle' && vad) vad.push(resample(frame)); };
     try {
-      await ctx.audioWorklet.addModule('./capture-worklet.js?v=3.1.0');
+      await ctx.audioWorklet.addModule('./capture-worklet.js?v=3.2.3');
       capture = new AudioWorkletNode(ctx, 'jarvis-capture', {numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1});
       capture.port.onmessage = e => feed(e.data);
     } catch {                                   // старые браузеры

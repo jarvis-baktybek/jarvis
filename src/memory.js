@@ -37,6 +37,14 @@ export function createMemory(store, {summarize = null, clock = Date.now} = {}) {
     } finally { compacting.delete(uid); }
   }
 
+  // Новый разговор (страница открыта или обновлена): история реплик и сводка стираются.
+  // Долгосрочное — факты «запомни…» и разговорные имена — остаётся.
+  function resetConversation(uid) {
+    const d = store.load(uid);
+    d.recent = []; d.summary = ''; d.sessionStart = clock();
+    store.save(uid);
+  }
+
   const CUT = ' [ответ прерван пользователем]';
   // Клиент сообщает, что прошлый ответ был оборван на слух (сервер к тому моменту мог уже всё отдать).
   function markInterrupted(uid) {
@@ -103,9 +111,9 @@ export function createMemory(store, {summarize = null, clock = Date.now} = {}) {
     const aliases = Object.entries(d.aliases).filter(([k], i, a) => a.findIndex(([, v]) => v.id === d.aliases[k].id) === i);
     if (aliases.length) parts.push('РАЗГОВОРНЫЕ ИМЕНА СОТРУДНИКОВ:\n' + aliases.map(([k, v]) => `- «${k}» — ${v.name} (ID ${v.id})`).join('\n'));
     if (d.summary) parts.push('КРАТКОЕ СОДЕРЖАНИЕ ПРЕДЫДУЩИХ РАЗГОВОРОВ:\n' + d.summary);
-    const acts = d.actions.slice(-6);
+    const acts = d.actions.filter(a => a.at >= (d.sessionStart || 0)).slice(-6);
     if (acts.length) parts.push('ПОСЛЕДНИЕ ПОРУЧЕНИЯ:\n' + acts.map(a => `- ${new Date(a.at).toISOString().slice(0, 16)} ${a.summary} — ${a.status}${a.result ? ' (' + a.result + ')' : ''}`).join('\n'));
     return {text: parts.join('\n\n'), messages: d.recent.slice(-16).map(m => ({role: m.role, content: m.content}))};
   }
-  return {addTurn, markInterrupted, compact, remember, updateFact, forget, saveAlias, logAction, context, data: uid => store.load(uid)};
+  return {addTurn, resetConversation, markInterrupted, compact, remember, updateFact, forget, saveAlias, logAction, context, data: uid => store.load(uid)};
 }

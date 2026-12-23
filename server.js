@@ -105,6 +105,12 @@ export function createApp(cfg, deps = {}) {
 
     if (req.method === 'POST' && path === '/api/logout') return json(res, 200, {ok: true}, {'Set-Cookie': cookie(req, '', 0)});
 
+    // Страница открыта или обновлена — начинаем разговор с чистого листа.
+    if (req.method === 'POST' && path === '/api/session/new') {
+      gate.cancel(user.id); memory.resetConversation(user.id);
+      return json(res, 200, {ok: true});
+    }
+
     if (req.method === 'GET' && path === '/api/greeting') {       // фиксированное приветствие, синтезируется один раз
       if (!tts.ready) return fail(res, 503, 'voice_not_configured');
       welcome ||= tts.whole(WELCOME).catch(e => { welcome = null; throw e; });
