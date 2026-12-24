@@ -175,7 +175,11 @@ test('встреча с сотрудником: он добавляется уч
   await boss.turn('Перенеси её на четыре');
   script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Перенёс.'});
   await boss.turn('Да');
-  assert.equal(mock.state.events[1].update.from, '2026-12-24T16:00:00+06:00'); assert.equal(mock.state.events[1].update.id, 701);
+  const moved = mock.state.events[1].update;
+  assert.equal(moved.from, '2026-12-24T16:00:00+06:00'); assert.equal(moved.id, 701);
+  assert.equal(moved.name, 'Обсуждение внедрения', 'название обязательно при каждом изменении — берётся из календаря');
+  assert.equal(moved.to, '2026-12-24T11:30:00.000Z', 'прежняя длительность (полтора часа) сохранена');
+  assert.equal(moved.type, 'user'); assert.equal(moved.ownerId, 1);
 });
 
 test('встреча: место проведения и напоминания передаются в календарь', async () => {

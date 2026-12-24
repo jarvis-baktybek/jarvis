@@ -84,6 +84,7 @@ export async function startMock() {
           return send(200, {result: page, total: rows.length, ...(start + 2 < rows.length ? {next: start + 2} : {})});
         }
         case 'calendar.event.add': state.events.push(p); return send(200, {result: 700 + state.events.length});
+        case 'calendar.event.getbyid': return state.noEvent ? send(400, {error: 'NOT_FOUND'}) : send(200, {result: {ID: String(p.id), NAME: 'Обсуждение внедрения', DATE_FROM: '24.12.2026 15:00:00', DATE_TO: '24.12.2026 16:30:00', TZ_FROM: 'Asia/Bishkek'}});
         case 'calendar.event.update': state.events.push({update: p}); return send(200, {result: p.id});
         case 'crm.status.list': return send(200, {result: [{ENTITY_ID: 'DEAL_STAGE', STATUS_ID: 'WON', NAME: 'Сделка успешна'}, {ENTITY_ID: 'DEAL_STAGE', STATUS_ID: 'LOSE', NAME: 'Сделка провалена'}]});
         default: return send(200, {result: true});
