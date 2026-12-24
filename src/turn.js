@@ -51,7 +51,17 @@ export function createTurns({cfg, brain, stt, tts, tools, memory, gate, bitrix, 
       speaking.set(uid, '');
       emit({t: 'state', v: 'thinking'});
 
-      // 3. Контекст
+      // 3. Кто говорит: сверяем ID пользователя с порталом. Если в настройках его нет или такого сотрудника нет на портале
+      //    (например, после смены портала) — берём владельца вебхука, чтобы «мне», «мои задачи» относились к нему.
+      if (bitrix.ready) {
+        try {
+          const roster = await bitrix.roster();
+          let self = roster.find(u => u.id === user.bitrixId);
+          if (!self) { const id = await bitrix.me(); self = roster.find(u => u.id === id); if (id) user = {...user, bitrixId: id}; }
+          if (self) user = {...user, name: fullName(self)};
+        } catch {}
+      }
+      // Контекст
       const ctx = memory.context(uid, text);
       const pending = gate.get(uid);
       const instructions = buildInstructions({cfg, user, memoryText: ctx.text, pending, crm: bitrix.ready, dotNews: dot?.enabled ? dot.news(uid) : '', clock});

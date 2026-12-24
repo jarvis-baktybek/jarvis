@@ -24,7 +24,7 @@ const browser = await chromium.launch({channel: 'chrome', headless: true, args: 
 const page = await (await browser.newContext()).newPage();
 const errors = []; page.on('pageerror', e => errors.push(String(e))); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 await page.goto(srv.base + '/');
-await page.fill('#access-code', CODES.akina); await page.click('#access-form button');
+await page.fill('#access-code', CODES.boss); await page.click('#access-form button');
 await page.waitForSelector('#access-overlay', {state: 'hidden'});
 await page.evaluate(() => {
   window.__log = []; const app = document.getElementById('app'), t0 = performance.now();

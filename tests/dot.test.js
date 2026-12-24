@@ -26,12 +26,12 @@ test('Dot (экспериментально): MCP выключен по умол
   const sub = await (await rpc('events/subscribe', {name: 'jarvis.assignment.created', arguments: {}, delivery: {mode: 'webhook', url: `http://127.0.0.1:${hook.address().port}/cb`, secret}, cursor: null})).json();
   assert.match(sub.result.id, /^sub_/);
 
-  const akina = await device(base, CODES.akina);
+  const boss = await device(base, CODES.boss);
   mock.state.script.push(call('propose_action', {type: 'dot_delegate', message: 'Подготовь обзор конкурентов'}), {text: 'Передать это Доту?'});
-  await akina.turn('Передай Доту: подготовь обзор конкурентов');
+  await boss.turn('Передай Доту: подготовь обзор конкурентов');
   assert.equal(got.filter(g => JSON.parse(g.body).name).length, 0, 'без подтверждения поручение Dot не уходит');
   mock.state.script.push(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Передал.'});
-  await akina.turn('Да');
+  await boss.turn('Да');
   const ev = got.find(g => JSON.parse(g.body).name === 'jarvis.assignment.created');
   assert.ok(ev);
   const key = Buffer.from(secret.slice(6), 'base64');
@@ -40,10 +40,10 @@ test('Dot (экспериментально): MCP выключен по умол
   const id = JSON.parse(ev.body).data.assignment_id;
   await rpc('tools/call', {name: 'jarvis_submit_result', arguments: {assignment_id: id, result: 'Обзор готов: три конкурента.'}});
   mock.state.script.push({text: 'Кстати, Dot закончил обзор.'});
-  await akina.turn('Что нового?');
+  await boss.turn('Что нового?');
   assert.match(mock.state.requests.at(-1).instructions, /Обзор готов: три конкурента/);
   mock.state.script.push({text: 'Больше новостей нет.'});
-  await akina.turn('А ещё?');
+  await boss.turn('А ещё?');
   assert.doesNotMatch(mock.state.requests.at(-1).instructions, /НОВЫЕ РЕЗУЛЬТАТЫ ОТ АССИСТЕНТА DOT/, 'результат сообщается один раз');
 
   app.server.closeAllConnections(); await new Promise(r => app.server.close(r));

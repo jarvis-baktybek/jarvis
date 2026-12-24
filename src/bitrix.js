@@ -89,7 +89,16 @@ export function createBitrix(cfg, {fetchImpl = fetch, clock = Date.now} = {}) {
     rosterCache = {at: clock(), list: list.filter(u => u.id && (u.first || u.last))};
     return rosterCache.list;
   }
-  return {read, write, roster, executor: cfg.executor, ready: cfg.executor !== 'none'};
+  // Кто владелец вебхука — от его имени Битрикс24 выполняет запросы.
+  let meCache = null;
+  async function me() {
+    if (meCache) return meCache;
+    const j = await read('user.current', {});
+    const id = Number(j?.result?.ID);
+    if (id) meCache = id;
+    return id || null;
+  }
+  return {read, write, roster, me, executor: cfg.executor, ready: cfg.executor !== 'none'};
 }
 export const fullName = u => [u.first, u.last].filter(Boolean).join(' ');
 export const paramsHash = obj => createHash('sha256').update(JSON.stringify(obj)).digest('hex').slice(0, 16);

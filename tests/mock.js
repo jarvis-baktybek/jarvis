@@ -11,7 +11,7 @@ export async function startMock() {
   const state = {
     script: [], heard: [], requests: [], ttsTexts: [], ttsCalls: [], rejectTtsModel: null, ttsDelay: 0, failBitrix: null, bitrixCalls: [],
     users: [
-      {ID: '1', NAME: 'Акина', LAST_NAME: 'Джумабаева', WORK_POSITION: 'Директор'},
+      {ID: '1', NAME: 'Айжан', LAST_NAME: 'Тестова', WORK_POSITION: 'Директор'},
       {ID: '5', NAME: 'Людмила', LAST_NAME: 'Петрова', WORK_POSITION: 'Менеджер CRM'},
       {ID: '7', NAME: 'Алина', LAST_NAME: 'Сыдыкова', WORK_POSITION: 'Интегратор'},
       {ID: '8', NAME: 'Александр', LAST_NAME: 'Ким', WORK_POSITION: 'Разработчик'},
@@ -66,6 +66,7 @@ export async function startMock() {
       if (state.failBitrix === 'http') return send(500, {error: 'INTERNAL_SERVER_ERROR', error_description: 'сбой'});
       if (state.failBitrix === method) return send(400, {error: 'ACCESS_DENIED', error_description: 'нет прав'});
       switch (method) {
+        case 'user.current': return send(200, {result: {ID: state.webhookOwner || '1', NAME: 'Айжан'}});
         case 'user.get': return send(200, {result: state.users, total: state.users.length});
         case 'tasks.task.add': { const id = String(state.nextTask++); state.tasks.push({id, title: p.fields.TITLE, status: '2', deadline: p.fields.DEADLINE || null, responsibleId: String(p.fields.RESPONSIBLE_ID)}); return send(200, {result: {task: {id}}}); }
         case 'tasks.task.get': { const t = state.tasks.find(x => x.id === String(p.taskId)); return t ? send(200, {result: {task: t}}) : send(400, {error: 'NOT_FOUND'}); }
@@ -95,10 +96,10 @@ export async function startMock() {
   return {state, base, close: () => new Promise(r => { server.closeAllConnections?.(); server.close(r); })};
 }
 
-export const CODES = {akina: 'akina-very-long-code-1', bakyt: 'bakyt-very-long-code-2'};
+export const CODES = {boss: 'boss-very-long-code-1', bakyt: 'bakyt-very-long-code-2'};
 export function testConfig(mock, extra = {}) {
   return readConfig({
-    JARVIS_USERS: `akina:${CODES.akina}:1;bakyt:${CODES.bakyt}:8`, SESSION_SECRET: 'test-secret',
+    JARVIS_USERS: `boss:${CODES.boss}:1;bakyt:${CODES.bakyt}:8`, SESSION_SECRET: 'test-secret',
     JARVIS_DATA_DIR: extra.JARVIS_DATA_DIR || mkdtempSync(join(tmpdir(), 'jarvis3-')),
     OPENAI_API_KEY: 'sk-test', OPENAI_BASE_URL: mock.base + '/openai',
     ELEVENLABS_API_KEY: 'el-test', ELEVENLABS_VOICE_ID: 'voice1', ELEVENLABS_BASE_URL: mock.base + '/eleven',

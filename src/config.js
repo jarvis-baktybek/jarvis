@@ -69,7 +69,7 @@ export function readConfig(env = process.env) {
   return cfg;
 }
 
-// JARVIS_USERS="akina:длинный-код:1;bakyt:другой-код:7"  (id : код доступа : ID пользователя Битрикс24)
+// JARVIS_USERS="boss:длинный-код:1;bakyt:другой-код:7"  (id : код доступа : ID пользователя Битрикс24)
 // Либо один владелец: JARVIS_ACCESS_CODE (+ необязательный JARVIS_OWNER_BITRIX_ID).
 function parseUsers(env) {
   const out = [];

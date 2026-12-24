@@ -77,7 +77,10 @@ export function createTools({cfg, bitrix, gate, memory, dot = null, clock = Date
 
   async function who(uid, query, user) {
     const roster = await bitrix.roster();
-    if (/^(я|мне|меня|себе|мной)$/i.test(String(query).trim()) && user.bitrixId) {
+    const q = String(query).trim().toLowerCase().replace(/[«»"'.!,]/g, '');
+    const selfWord = /^(я|мне|меня|себе|себя|мной|мою|мои|моя|мой|сама|сам|самой|самому|на меня|для меня|у меня|пользователь|текущий пользователь|владелец|мен|мага|мени|өзүмө|өзүм|me|self|owner|user)$/i.test(q)
+      || q === String(user.bitrixId) || (user.name && q === user.name.toLowerCase()) || q === String(user.id).toLowerCase();
+    if (selfWord && user.bitrixId) {
       const me = roster.find(u => u.id === user.bitrixId);
       if (me) return {status: 'unique', user: me};
     }
