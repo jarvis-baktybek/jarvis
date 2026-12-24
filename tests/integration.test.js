@@ -68,7 +68,8 @@ test('задача: разговорное имя → подтверждение
   assert.equal(r.done.pending, false);
   const created = writes(mock).slice(before);
   assert.equal(created.length, 1);
-  assert.deepEqual([created[0].method, created[0].params.fields.RESPONSIBLE_ID, created[0].params.fields.DEADLINE, created[0].params.fields.CREATED_BY], ['tasks.task.add', 5, '2026-12-25T18:00:00+06:00', 1]);
+  assert.deepEqual([created[0].method, created[0].params.fields.RESPONSIBLE_ID, created[0].params.fields.DEADLINE], ['tasks.task.add', 5, '2026-12-25T18:00:00+06:00']);
+  assert.deepEqual(Object.keys(created[0].params.fields).sort(), ['DEADLINE', 'DESCRIPTION', 'RESPONSIBLE_ID', 'TITLE'], 'те же поля, что отправлял прежний воркфлоу');
   assert.ok(mock.state.bitrixCalls.some(c => c.method === 'tasks.task.get'), 'результат проверен контрольным чтением');
 
   script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Эта задача уже создана, дубликат не нужен.'});
@@ -254,9 +255,57 @@ test('«поставь мне задачу»: исполнитель и пост
   script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Создал.'});
   await boss.turn('Да');
   const f = mock.state.bitrixCalls.filter(c => c.method === 'tasks.task.add').at(-1).params.fields;
-  assert.equal(f.RESPONSIBLE_ID, 1); assert.equal(f.CREATED_BY, 1);
+  assert.equal(f.RESPONSIBLE_ID, 1); assert.ok(!('CREATED_BY' in f));
   const ins = lastReq().instructions;
   assert.match(ins, /С тобой говорит Айжан Тестова \(ID в Битрикс24 1\)/); assert.match(ins, /в мужском роде/);
+});
+
+test('задача без исполнителя и без срока: исполнителем становится сам пользователь, ничего не переспрашивается', async () => {
+  script(call('propose_action', {type: 'task_create', title: 'Купить воду', employee: '', deadline: ''}), {text: 'Задача Вам — купить воду, без срока. Создавать?'});
+  const r = await boss.turn('Создай задачу купить воду');
+  const out = JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output);
+  assert.equal(out.status, 'awaiting_confirmation'); assert.equal(out.action['ответственный'], 'Айжан Тестова'); assert.equal(out.action['срок'], 'без срока');
+  assert.equal(r.done.pending, true);
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Создал.'});
+  await boss.turn('Да');
+  const f = mock.state.bitrixCalls.filter(c => c.method === 'tasks.task.add').at(-1).params.fields;
+  assert.equal(f.RESPONSIBLE_ID, 1); assert.ok(!('DEADLINE' in f));
+});
+
+test('без срока: явный флаг no_deadline; срок можно убрать у уже подготовленной задачи', async () => {
+  script(call('propose_action', {type: 'task_create', employee: 'Алине', title: 'Сверить договор', no_deadline: true, deadline: '2026-12-30T18:00:00+06:00'}), {text: 'Без срока. Создавать?'});
+  await boss.turn('Поставь Алине задачу сверить договор, без срока');
+  assert.equal(JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output).action['срок'], 'без срока');
+  script(call('revise_pending_action', {changes_json: '{"deadline":"2026-12-29T18:00:00+06:00"}'}), {text: 'До вторника. Создавать?'});
+  await boss.turn('Нет, давай до вторника');
+  assert.match(JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output).action['срок'], /12-29/);
+  script(call('revise_pending_action', {changes_json: '{"no_deadline":true}'}), {text: 'Убрал срок. Создавать?'});
+  await boss.turn('Хотя нет, убери срок совсем');
+  assert.equal(JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output).action['срок'], 'без срока');
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Создал.'});
+  await boss.turn('Да');
+  const f = mock.state.bitrixCalls.filter(c => c.method === 'tasks.task.add').at(-1).params.fields;
+  assert.equal(f.RESPONSIBLE_ID, 7); assert.ok(!('DEADLINE' in f));
+  assert.match(lastReq().instructions, /no_deadline: true/);
+});
+
+test('режим по умолчанию — срок обязателен: без срока задача не готовится, ассистенту велено честно сказать об этом и спросить дату', async () => {
+  srv.cfg.taskDeadlineRequired = true;
+  try {
+    const before = writes(mock).length;
+    script(call('propose_action', {type: 'task_create', employee: 'Алине', title: 'Задача без даты', no_deadline: true}), {text: 'Без срока поставить не могу. На какую дату ставить?'});
+    let r = await boss.turn('Поставь Алине задачу без срока');
+    let out = JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output);
+    assert.equal(out.status, 'need_more_info'); assert.match(out.missing, /срок задачи/); assert.equal(r.done.pending, false);
+    assert.match(lastReq().instructions, /без срока поставить не можешь/); assert.doesNotMatch(lastReq().instructions, /Срок у задачи необязателен/);
+    script(call('propose_action', {type: 'task_create', employee: 'Алине', title: 'Задача без даты', deadline: '2026-12-28'}), {text: 'До понедельника. Создавать?'});
+    r = await boss.turn('Тогда до понедельника');
+    assert.equal(r.done.pending, true);
+    script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Создал.'});
+    await boss.turn('Да');
+    const created = writes(mock).slice(before);
+    assert.equal(created.length, 1); assert.equal(created[0].params.fields.DEADLINE, '2026-12-28T18:00:00+06:00');
+  } finally { srv.cfg.taskDeadlineRequired = false; }
 });
 
 test('смена портала: если ID из настроек нет среди сотрудников, берётся владелец вебхука', async () => {

@@ -53,6 +53,8 @@ export function readConfig(env = process.env) {
       n8nSecret: set(env.N8N_AUTH_HEADER_VALUE) ? env.N8N_AUTH_HEADER_VALUE : '',
       timeoutMs: num(env.BITRIX_TIMEOUT_MS, 20000)
     },
+    // true — задачи создаются только со сроком: ассистент честно говорит, что без срока не может, и спрашивает дату.
+    taskDeadlineRequired: env.TASK_DEADLINE_REQUIRED !== 'false',
     turnsPerMinute: num(env.TURNS_PER_MINUTE, 40),
     confirmTtlMs: num(env.CONFIRM_TTL_SEC, 300) * 1000,
     confirmMinAgeMs: num(env.CONFIRM_MIN_AGE_MS, 800),

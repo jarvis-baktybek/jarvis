@@ -167,7 +167,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   process.on('unhandledRejection', () => console.error('Необработанная асинхронная ошибка'));
   app.server.on('error', e => console.error('Ошибка сервера:', e.code || e.message));
   app.server.listen(cfg.port, '0.0.0.0', () => {
-    console.log(`JARVIS 3.2: http://localhost:${cfg.port} | модель=${cfg.openai.dialogModel} | голос=${cfg.ready.voice ? cfg.eleven.model : 'нет'} | Битрикс24=${cfg.executor} | пользователей=${cfg.users.length} | Dot=${cfg.dot.enabled ? 'вкл' : 'выкл'}`);
+    console.log(`JARVIS 3.2.13: http://localhost:${cfg.port} | модель=${cfg.openai.dialogModel} | голос=${cfg.ready.voice ? cfg.eleven.model : 'нет'} | Битрикс24=${cfg.executor} | пользователей=${cfg.users.length} | Dot=${cfg.dot.enabled ? 'вкл' : 'выкл'}`);
     if (!cfg.ready.brain) console.warn('Не задан OPENAI_API_KEY — диалог недоступен.');
     if (!cfg.ready.voice) console.warn('Не заданы ELEVENLABS_API_KEY / ELEVENLABS_VOICE_ID — ответы будут без голоса.');
     if (!cfg.ready.crm) console.warn('Не задан BITRIX_WEBHOOK_URL или N8N_EXEC_URL — действия с Битрикс24 недоступны.');

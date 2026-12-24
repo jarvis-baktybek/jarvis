@@ -103,7 +103,7 @@ export function testConfig(mock, extra = {}) {
     JARVIS_DATA_DIR: extra.JARVIS_DATA_DIR || mkdtempSync(join(tmpdir(), 'jarvis3-')),
     OPENAI_API_KEY: 'sk-test', OPENAI_BASE_URL: mock.base + '/openai',
     ELEVENLABS_API_KEY: 'el-test', ELEVENLABS_VOICE_ID: 'voice1', ELEVENLABS_BASE_URL: mock.base + '/eleven',
-    BITRIX_WEBHOOK_URL: mock.base + '/bitrix', CONFIRM_MIN_AGE_MS: '0', TURNS_PER_MINUTE: '100000', ...extra
+    BITRIX_WEBHOOK_URL: mock.base + '/bitrix', CONFIRM_MIN_AGE_MS: '0', TURNS_PER_MINUTE: '100000', TASK_DEADLINE_REQUIRED: 'false', ...extra
   });
 }
 export async function startApp(mock, extra) {

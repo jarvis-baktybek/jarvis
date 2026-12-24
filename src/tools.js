@@ -41,12 +41,13 @@ export function toolSchemas({crm, dot}) {
       {method: S('Например crm.deal.get, tasks.task.get, calendar.event.get, crm.status.list'), params_json: S('JSON параметров метода')}, ['method']),
     fn('propose_action', 'Подготовить изменение данных (НЕ выполняет его). После вызова озвучь пользователю параметры и спроси подтверждение. Выполнение возможно только после его согласия в следующей реплике.',
       {type: {type: 'string', enum: ['task_create', 'task_update', 'task_complete', 'task_delete', 'task_comment', 'message_send', 'crm_create', 'crm_update', 'crm_delete', 'crm_comment', 'event_create', 'event_update', 'event_delete'].concat(dot ? ['dot_delegate'] : [])},
-       employee: S('Ответственный или получатель: имя как услышал, либо ID'),
+       employee: S('Ответственный или получатель: имя как услышал, либо ID; «я» — сам пользователь. Для задачи можно не передавать — тогда исполнителем будет сам пользователь'),
        attendees: {type: 'array', items: {type: 'string'}, description: 'Участники встречи (event_create/event_update): имена сотрудников как услышал'},
        location: S('Место проведения встречи (event_create/event_update): адрес, кабинет, «Zoom» и т. п.'),
        remind_minutes: {type: 'array', items: {type: 'integer'}, description: 'Напоминания о встрече: за сколько минут до начала, например [15] или [60, 1440] (час и сутки)'},
        title: S('Название задачи/лида/сделки'), description: S('Описание'),
-       deadline: S('Необязательно для задач: не передавай, если срок не назван. Срок задачи или начало встречи в ISO 8601 с часовым поясом, например 2026-12-25T18:00:00+06:00'),
+       deadline: S('НЕОБЯЗАТЕЛЬНОЕ поле. Задача без срока — обычное дело: просто не передавай его. Если срок назван — ISO 8601 с часовым поясом, например 2026-12-25T18:00:00+06:00'),
+       no_deadline: {type: 'boolean', description: 'true — задача БЕЗ срока. Ставь true всегда, когда пользователь срок не назвал или сказал «без срока». Это допустимо для любых задач, в том числе другим сотрудникам'},
        end: S('Окончание встречи в ISO 8601 (для event_create; по умолчанию час после начала)'),
        message: S('Текст сообщения или комментария — дословно то, что нужно передать'),
        task_id: {type: 'integer'}, entity: {type: 'string', enum: ['lead', 'deal', 'contact', 'company']},
@@ -97,6 +98,8 @@ export function createTools({cfg, bitrix, gate, memory, dot = null, clock = Date
     const out = {type, args: a, destructive: false};
     // Срок: всё, что не похоже на дату («», null, «без срока», «none»), значит «срока нет». Дата без времени — конец рабочего дня.
     a = {...a};
+    if (a.no_deadline === true || a.no_deadline === 'true') a.deadline = undefined;     // явное «без срока» сильнее любой даты
+    else if (a.deadline != null && /\d{4}-\d{2}-\d{2}/.test(String(a.deadline))) a.no_deadline = undefined;
     for (const k of ['deadline', 'end']) {
       const v = String(a[k] ?? '').trim();
       if (!/\d{4}-\d{2}-\d{2}/.test(v)) a[k] = undefined;
@@ -129,10 +132,14 @@ export function createTools({cfg, bitrix, gate, memory, dot = null, clock = Date
     if (fields === null) need(false, 'fields_json — корректный JSON');
     switch (type) {
       case 'task_create':
+        // Исполнитель не назван — значит, задача самому пользователю.
+        if (!person && user.bitrixId) person = (await bitrix.roster()).find(u => u.id === user.bitrixId) || null;
         need(a.title?.trim(), 'название задачи'); need(person, 'ответственный');
+        if (cfg.taskDeadlineRequired) need(a.deadline, 'срок задачи (без срока задачи не создаются — скажи об этом прямо и спроси, на когда поставить)');
         out.method = 'tasks.task.add';
         out.params = {fields: {TITLE: a.title.trim().slice(0, 250), DESCRIPTION: String(a.description || '').slice(0, 4000), RESPONSIBLE_ID: person.id,
-          ...(user.bitrixId ? {CREATED_BY: user.bitrixId} : {}), ...(a.deadline ? {DEADLINE: a.deadline} : {})}};
+          // Постановщика не передаём: Битрикс24 сам ставит владельца вебхука — так же, как в прежнем воркфлоу REST 0.8.18.
+          ...(a.deadline ? {DEADLINE: a.deadline} : {})}};
         out.human = {действие: 'создать задачу', название: a.title.trim(), ответственный: fullName(person), срок: a.deadline || 'без срока', описание: a.description || undefined};
         break;
       case 'task_update': {
@@ -403,7 +410,12 @@ export function createTools({cfg, bitrix, gate, memory, dot = null, clock = Date
     async propose_action(a, {uid, user, turnId}) {
       let built;
       try { built = await buildAction(uid, user, a); }
-      catch (e) { if (e.missing) return {status: 'need_more_info', missing: e.missing, note: 'Спроси у пользователя недостающее. Ничего не подготовлено.'}; throw e; }
+      catch (e) {
+        if (!e.missing) throw e;
+        // В журнал — только тип поручения и чего не хватило (без текста задачи), чтобы такие отказы можно было разобрать.
+        if (!process.env.NODE_TEST_CONTEXT) console.error(`Поручение ${a.type} не подготовлено: не хватает — ${e.missing}`);
+        return {status: 'need_more_info', missing: e.missing, note: `Не хватает только этого: ${e.missing}. Спроси у пользователя именно это, простыми словами. Ничего не подготовлено.`};
+      }
       if (built.unresolved) return built.unresolved;
       const p = gate.propose(uid, turnId, built.action);
       return {status: 'awaiting_confirmation', action: built.action.human, warning: built.action.warning, expires_in_sec: Math.round((p.expires - clock()) / 1000),
@@ -416,7 +428,10 @@ export function createTools({cfg, bitrix, gate, memory, dot = null, clock = Date
       if (!cur) return {status: 'nothing_pending', note: 'Нет поручения, ожидающего подтверждения. Если нужно — подготовь заново через propose_action.'};
       const changes = parseJson(a.changes_json, null);
       if (!changes) return {status: 'bad_changes_json'};
-      return handlers.propose_action({...cur.action.args, ...changes, type: cur.action.type}, ctx);
+      const merged = {...cur.action.args, ...changes, type: cur.action.type};
+      if (changes.no_deadline === true || changes.deadline === null || changes.deadline === '') { merged.deadline = undefined; merged.no_deadline = true; }
+      else if (changes.deadline) merged.no_deadline = undefined;
+      return handlers.propose_action(merged, ctx);
     },
     async confirm_pending_action(a, ctx) {
       const {uid, user, turnId} = ctx;
