@@ -64,6 +64,16 @@ test('шлюз подтверждений: удаление требует вт�
   assert.equal(g.take('u', 't3').ok, true);
 });
 
+test('шлюз подтверждений: поручение ждёт одну постороннюю реплику, затем отменяется', () => {
+  const g = createGate({minAgeMs: 0});
+  g.propose('u', 't1', {type: 'x'}); g.markAnnounced('u', 't1');
+  assert.equal(g.idle('u', 't1'), null);            // реплика, где задан вопрос, не считается
+  assert.equal(g.idle('u', 't2'), null);            // одна посторонняя реплика — ещё ждёт
+  assert.ok(g.get('u'));
+  assert.equal(g.idle('u', 't3').action.type, 'x'); // вторая — отмена
+  assert.equal(g.take('u', 't4').reason, 'nothing_pending');
+});
+
 test('запись в Битрикс24 невозможна без токена шлюза и идентификатора подтверждения', async () => {
   let calls = 0;
   const bx = createBitrix(readConfig({BITRIX_WEBHOOK_URL: 'https://x.bitrix24.kg/rest/1/abc'}), {fetchImpl: async () => { calls++; return new Response('{"result":1}'); }});

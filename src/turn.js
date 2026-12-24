@@ -105,8 +105,11 @@ export function createTurns({cfg, brain, stt, tts, tools, memory, gate, bitrix, 
       while (pumping) await pumping;
       if (controller.signal.aborted) { cut = true; throw new Error('aborted'); }
       metrics.total_ms = clock() - t0;
-      const p = gate.get(uid);
-      emit({t: 'done', pending: !!p, destructive: !!p?.action.destructive, metrics});
+      const dropped = gate.idle(uid, turnId);
+      if (dropped) memory.logAction(uid, {id: dropped.id, type: dropped.action.type, summary: Object.values(dropped.action.human).map(v => (typeof v === 'object' ? JSON.stringify(v) : v)).join('; ').slice(0, 300), status: 'отменено: не подтверждено'});
+      // Экран «жду подтверждения» — только если вопрос о подтверждении задан именно в этой реплике.
+      const p = gate.get(uid), asking = !!p && p.turnId === turnId;
+      emit({t: 'done', pending: asking, destructive: asking && !!p.action.destructive, metrics});
     } catch (e) {
       if (controller.signal.aborted) emit({t: 'aborted'});
       else emit({t: 'error', code: /^(stt_http_\d+|brain_http_\d+|stt_invalid_result|brain_failed)$/.test(e.message) ? e.message : 'internal_error'});

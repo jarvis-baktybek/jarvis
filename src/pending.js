@@ -29,6 +29,16 @@ export function createGate({ttlMs = 300000, minAgeMs = 800, clock = Date.now} = 
     const p = pending.get(uid);
     if (p && p.turnId === turnId && p.announcedAt == null) p.announcedAt = clock();
   }
+  // Конец реплики, в которой поручение не подтвердили и не меняли. Оно ждёт ещё одну реплику (на уточняющий вопрос),
+  // после чего отменяется — чтобы случайное «да» в обычном разговоре спустя время ничего не выполнило.
+  function idle(uid, turnId) {
+    const p = pending.get(uid);
+    if (!p || p.turnId === turnId) return null;
+    p.idleTurns = (p.idleTurns || 0) + 1;
+    if (p.idleTurns < 2) return null;
+    pending.delete(uid);
+    return p;
+  }
   function cancel(uid) {
     const p = get(uid);
     pending.delete(uid);
@@ -54,5 +64,5 @@ export function createGate({ttlMs = 300000, minAgeMs = 800, clock = Date.now} = 
     executed.set(id, result);
     if (executed.size > 500) executed.delete(executed.keys().next().value);
   }
-  return {get, propose, markAnnounced, cancel, take, remember, wasExecuted: id => executed.get(id) || null};
+  return {get, propose, markAnnounced, idle, cancel, take, remember, wasExecuted: id => executed.get(id) || null};
 }

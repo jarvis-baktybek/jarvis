@@ -92,6 +92,16 @@ export function createTools({cfg, bitrix, gate, memory, dot = null, clock = Date
     const type = String(a.type || '');
     const need = (cond, what) => { if (!cond) throw Object.assign(new Error('missing'), {missing: what}); };
     const out = {type, args: a, destructive: false};
+    // Срок: всё, что не похоже на дату («», null, «без срока», «none»), значит «срока нет». Дата без времени — конец рабочего дня.
+    a = {...a};
+    for (const k of ['deadline', 'end']) {
+      const v = String(a[k] ?? '').trim();
+      if (!/\d{4}-\d{2}-\d{2}/.test(v)) a[k] = undefined;
+      else if (/^\d{4}-\d{2}-\d{2}$/.test(v)) a[k] = `${v}T18:00:00${cfg.tzOffset}`;
+      else if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?$/.test(v)) a[k] = v.replace(' ', 'T') + cfg.tzOffset;
+      else a[k] = v;
+    }
+    out.args = a;
     let person = null;
     if (a.employee != null && a.employee !== '') {
       const r = await who(uid, a.employee, user);

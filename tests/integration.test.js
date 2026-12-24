@@ -207,6 +207,43 @@ test('задача без срока создаётся: поле DEADLINE в Б
   assert.equal(add.params.fields.TITLE, 'Обновить регламент'); assert.ok(!('DEADLINE' in add.params.fields));
 });
 
+test('задача другому сотруднику: пустой или «мусорный» срок от модели не мешает — задача готовится без срока', async () => {
+  for (const bad of ['', 'null', 'без срока', 'none']) {
+    script(call('propose_action', {type: 'task_create', employee: 'Людмиле', title: 'Позвонить поставщику', deadline: bad}), {text: 'Без срока. Создавать?'});
+    await akina.turn('Поставь Людмиле задачу позвонить поставщику');
+    const out = JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output);
+    assert.equal(out.status, 'awaiting_confirmation', JSON.stringify(bad)); assert.equal(out.action['срок'], 'без срока');
+  }
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Создал.'});
+  await akina.turn('Да');
+  const add = mock.state.bitrixCalls.filter(c => c.method === 'tasks.task.add').at(-1);
+  assert.equal(add.params.fields.RESPONSIBLE_ID, 5); assert.ok(!('DEADLINE' in add.params.fields));
+  script(call('propose_action', {type: 'task_create', employee: 'Людмиле', title: 'Отчёт', deadline: '2026-12-28'}), {text: 'До понедельника. Создавать?'});
+  await akina.turn('Поставь Людмиле отчёт до понедельника');
+  assert.equal(JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output).action['срок'], '2026-12-28T18:00:00+06:00');
+  script(call('confirm_pending_action', {decision: 'cancel'}), {text: 'Отменил.'}); await akina.turn('Отмена');
+});
+
+test('экран «жду подтверждения»: только в реплике с вопросом; посторонний разговор его снимает, а затем отменяет поручение', async () => {
+  const before = writes(mock).length;
+  script(call('propose_action', {type: 'message_send', employee: 'Алине', message: 'Ты где?'}), {text: 'Написать Алине «Ты где?» — отправлять?'});
+  let r = await akina.turn('Спроси у Алины, где она');
+  assert.equal(r.done.pending, true);
+  script({text: 'Погода — не мой профиль, а вот сообщение Алине ждёт Вашего слова.'});
+  r = await akina.turn('А какая сегодня погода?');
+  assert.equal(r.done.pending, false, 'в обычной реплике экран подтверждения не показывается');
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Отправил.'});
+  r = await akina.turn('Да, отправляй');
+  assert.equal(writes(mock).length, before + 1, 'после одной посторонней реплики «да» ещё действует');
+  script(call('propose_action', {type: 'message_send', employee: 'Алине', message: 'Жду'}), {text: 'Отправлять?'});
+  await akina.turn('Напиши Алине: жду');
+  script({text: 'Раз.'}, {text: 'Два.'});
+  await akina.turn('Как дела?'); await akina.turn('Что нового?');
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Поручение уже отменено, назовите его заново.'});
+  await akina.turn('Да');
+  assert.equal(writes(mock).length, before + 1, 'после двух посторонних реплик поручение отменено');
+});
+
 test('сделка: поле редактируется через подтверждение', async () => {
   script(call('propose_action', {type: 'crm_update', entity: 'deal', entity_id: 32, fields_json: '{"OPPORTUNITY":95000}'}), {text: 'Изменить сумму сделки на девяносто пять тысяч?'});
   await akina.turn('Поменяй сумму в сделке по клинике на девяносто пять тысяч');
