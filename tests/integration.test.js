@@ -196,6 +196,17 @@ test('встреча: место проведения и напоминания 
   assert.equal(up.location, 'Zoom'); assert.deepEqual(up.remind, [{type: 'min', count: 30}]); assert.equal(up.from, undefined, 'время не тронуто');
 });
 
+test('задача без срока создаётся: поле DEADLINE в Битрикс24 не отправляется', async () => {
+  script(call('propose_action', {type: 'task_create', employee: 'Алине', title: 'Обновить регламент'}), {text: 'Задача для Алины — обновить регламент, без срока. Создавать?'});
+  await akina.turn('Поставь Алине задачу обновить регламент');
+  assert.equal(JSON.parse(lastReq().input.find(i => i.type === 'function_call_output').output).action['срок'], 'без срока');
+  assert.match(lastReq().instructions, /Срок у задачи необязателен/);
+  script(call('confirm_pending_action', {decision: 'confirm'}), {text: 'Создал.'});
+  await akina.turn('Да');
+  const add = mock.state.bitrixCalls.filter(c => c.method === 'tasks.task.add').at(-1);
+  assert.equal(add.params.fields.TITLE, 'Обновить регламент'); assert.ok(!('DEADLINE' in add.params.fields));
+});
+
 test('сделка: поле редактируется через подтверждение', async () => {
   script(call('propose_action', {type: 'crm_update', entity: 'deal', entity_id: 32, fields_json: '{"OPPORTUNITY":95000}'}), {text: 'Изменить сумму сделки на девяносто пять тысяч?'});
   await akina.turn('Поменяй сумму в сделке по клинике на девяносто пять тысяч');

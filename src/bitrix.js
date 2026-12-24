@@ -52,7 +52,10 @@ export function createBitrix(cfg, {fetchImpl = fetch, clock = Date.now} = {}) {
     try { j = await r.json(); } catch {}
     if (!r.ok || !j || j.error) {
       // В ответ модели и пользователю уходит только код ошибки, без адресов и ключей.
-      throw new BitrixError('crm_error', String(j?.error || `http_${r.status}`).slice(0, 80) + (j?.error_description ? ': ' + String(j.error_description).slice(0, 160) : ''));
+      const detail = String(j?.error || `http_${r.status}`).slice(0, 80) + (j?.error_description ? ': ' + String(j.error_description).slice(0, 160) : '');
+      // В журнал — только метод и ответ Битрикс24 (без адреса вебхука и без содержимого запроса), чтобы отказ можно было разобрать.
+      if (!process.env.NODE_TEST_CONTEXT) console.error(`Битрикс24 отклонил ${method}: ${detail}`);
+      throw new BitrixError('crm_error', detail);
     }
     return j;
   }
